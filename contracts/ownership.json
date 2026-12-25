@@ -1,0 +1,37 @@
+{
+  "version": "contract-r3",
+  "entities": [
+    {
+      "name": "Order",
+      "meaning": "销售订单",
+      "owner": {
+        "kind": "source",
+        "code": "kingdee"
+      }
+    },
+    {
+      "name": "InventorySnapshot",
+      "meaning": "库存快照",
+      "owner": {
+        "kind": "source",
+        "code": "wms"
+      }
+    },
+    {
+      "name": "LogisticsOrder",
+      "meaning": "物流单",
+      "owner": {
+        "kind": "source",
+        "code": "wms"
+      }
+    },
+    {
+      "name": "OrderSyncLog",
+      "meaning": "订单同步日志",
+      "owner": {
+        "kind": "app",
+        "code": "order-sync"
+      }
+    }
+  ]
+}

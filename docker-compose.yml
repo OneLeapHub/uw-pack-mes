@@ -1,0 +1,33 @@
+# uw-pack-mes 集成中心沙箱/生产部署（平台口径：容器内固定监听 3000、不写 ports:、固定容器名）
+#
+# 口径来源：docs/adapter-spec.md §8「容器规范」/ PRD S3：
+#   · 容器内固定监听 3000（本文件 environment 写死，不由 .env 覆盖）
+#   · 不写 ports:（宿主机不暴露端口；对外由 Caddy 按容器名反代到 3000）
+#   · 固定容器名（container_name 用 HUB_SYSTEM_ID，Caddy 上游不漂移）
+#
+# 与 scripts/deploy.sh 配合：脚本第 4 步在项目根执行 `docker compose up -d --build`。
+# 需要在项目根有 .env（开工包 B 块五行）；compose 自动读取它做 ${HUB_SYSTEM_ID} 变量替换，
+# 同时经 env_file 注入容器（.env 不进镜像，见 .dockerignore）。
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: business-system-${HUB_SYSTEM_ID}:latest
+    container_name: ${HUB_SYSTEM_ID:?项目根 .env 缺少 HUB_SYSTEM_ID（把开工包 B 块五行落盘为 .env）}
+    env_file:
+      - .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: "3000"
+      # 适配器状态文件落持久卷；默认路径在仓库内，不适合容器重建后保留
+      HUB_STATE_FILE: /app/data/state.json
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped

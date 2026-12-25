@@ -1,0 +1,35 @@
+{
+  "name": "mes-v05-clean",
+  "version": "0.5.0",
+  "private": true,
+  "description": "MES 生产执行系统 v0.5 干净重建工程（超焊/板包）",
+  "packageManager": "pnpm@9.15.4",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node apps/hub-adapter/server.mjs",
+    "start:hub-adapter": "node apps/hub-adapter/server.mjs",
+    "test:hub-adapter": "node --test apps/hub-adapter/test/mock-hub-e2e.mjs",
+    "dev:api": "pnpm --filter @mes-v05/api start:dev",
+    "dev:web": "pnpm --filter @mes-v05/web dev",
+    "build": "pnpm -r build",
+    "build:server": "node -e \"console.log('hub-adapter: zero-dependency, no build step required')\"",
+    "check:hub": "node contracts/check-hub.mjs",
+    "deploy": "bash scripts/deploy.sh",
+    "typecheck": "pnpm -r typecheck",
+    "prisma:generate": "pnpm --filter @mes-v05/api prisma:generate",
+    "prisma:migrate": "pnpm --filter @mes-v05/api prisma:migrate",
+    "prisma:seed": "pnpm --filter @mes-v05/api prisma:seed",
+    "test:api": "pnpm --filter @mes-v05/api test:e2e",
+    "test:worker": "pnpm --filter @mes-v05/api test:worker",
+    "test:leader": "pnpm --filter @mes-v05/api test:leader",
+    "test:stats": "pnpm --filter @mes-v05/api test:stats",
+    "test:manager": "pnpm --filter @mes-v05/api test:manager",
+    "test:warehouse": "pnpm --filter @mes-v05/api test:warehouse",
+    "test:quality": "pnpm --filter @mes-v05/api test:quality",
+    "test:returns": "pnpm --filter @mes-v05/api test:returns",
+    "test:admin": "pnpm --filter @mes-v05/api test:admin",
+    "test:e2e": "pnpm --filter @mes-v05/web test:e2e"
+  }
+}

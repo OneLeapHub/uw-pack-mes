@@ -1,0 +1,12 @@
+{
+  "contractVersion": "contract-r7",
+  "compatibleSince": "contract-r7",
+  "breakingChanges": [
+    "WMS 拆源：旧源编码 wms（access_mode=read_write）拆为读源 wms-read（access_mode=read，api_kind=http）与只写源 wms-write（access_mode=write，api_kind=db-write，write_kind=db-write）；旧代码若仍按 /api/v1/integrations/wms/* 调用将 404 INTEG-2010。",
+    "资源码 wms.inventory-snapshot（read）→ wms-read.inventory-snapshot（read），代理地址 /api/v1/integrations/wms/inventory-snapshot → /api/v1/integrations/wms-read/inventory-snapshot。",
+    "资源码 wms.logistics-order（write）→ wms-write.logistics-order（write），代理地址 /api/v1/integrations/wms/logistics-order → /api/v1/integrations/wms-write/logistics-order。",
+    "应用授权按源分方向：读要勾 wms-read 的「拉取」，写要勾 wms-write 的「回写」（PUT /api/v1/integrations/:systemId/sources/:sourceId 入参 {canRead, canWrite} 不变，但写源传 canRead=true 或读源传 canWrite=true 将被拒 400 INTEG-2013）。",
+    "怎么升：旧代码把 wms 的读/写两处 URL 分别改成 wms-read / wms-write；应用详情「数据源授权」给 wms-read 勾拉取、给 wms-write 勾回写；旧数据由迁移 0002 自动拆行与搬授权，无需手工改库。"
+  ],
+  "changelog": "contract-r7：WMS 拆源（wms-read/wms-write），本应用不启用 WMS。"
+}

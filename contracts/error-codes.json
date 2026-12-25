@@ -1,0 +1,23 @@
+{
+  "version": "contract-r1",
+  "segments": {
+    "AUTH": "认证与授权",
+    "INTEG": "集成中心自有段",
+    "RATE": "限流"
+  },
+  "codes": [
+    { "code": "AUTH-1001", "http": 401, "meaning": "认证失败" },
+    { "code": "AUTH-1002", "http": 403, "meaning": "无该源/该方向的权限" },
+    { "code": "AUTH-1003", "http": 403, "meaning": "运维令牌无效或角色非 platform_admin_super" },
+    { "code": "RATE-5001", "http": 429, "meaning": "限流" },
+    { "code": "INTEG-2001", "http": 502, "meaning": "上游异常（原始码放 details.upstreamCode）" },
+    { "code": "INTEG-2006", "http": 503, "meaning": "平台能力未开通（读库/写库连接器开关关闭）" },
+    { "code": "INTEG-2007", "http": 404, "meaning": "系统未注册" },
+    { "code": "INTEG-2008", "http": 409, "meaning": "系统已存在" },
+    { "code": "INTEG-2009", "http": 409, "meaning": "系统状态不允许该操作" },
+    { "code": "INTEG-2010", "http": 404, "meaning": "接口或资源不存在" },
+    { "code": "INTEG-2011", "http": 503, "meaning": "源已熔断，快速失败（带 Retry-After）" },
+    { "code": "INTEG-2012", "http": 409, "meaning": "应用处于 frozen 冻结态，拒绝部署执行" },
+    { "code": "INTEG-2013", "http": 400, "meaning": "写方向请求体不符合契约：缺参数、多出未知字段或参数类型不符" }
+  ]
+}

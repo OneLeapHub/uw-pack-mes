@@ -1,0 +1,71 @@
+[
+  {
+    "code": "kingdee.orders",
+    "entity": "Order",
+    "accessMode": "read",
+    "ownerKind": "source",
+    "owner": "kingdee",
+    "name": "销售订单",
+    "description": "金蝶云星空销售订单（SAL_SaleOrder，只读；LoginByAppSecret 会话 + ExecuteBillQuery，游标为 StartRow 偏移，返回行按 FieldKeys 命名；9.0 账套要求 data 包裹、子表字段用 FMaterialId.FNumber/FQty）",
+    "upstream": {
+      "kind": "http",
+      "path": "/k3cloud/orders",
+      "protocol": "kingdee",
+      "formId": "SAL_SaleOrder",
+      "fieldKeys": "FID,FBillNo,FDate,FCustId.FNumber,FCustId.FName,FSaleOrgId.FNumber,FDocumentStatus,FMaterialId.FNumber,FQty,FModifyDate,FCreateDate",
+      "orderString": "FModifyDate ASC",
+      "filterField": "FModifyDate",
+      "createdField": "FCreateDate",
+      "bodyStyle": "data"
+    }
+  },
+  {
+    "code": "wms.inventory-snapshot",
+    "entity": "InventorySnapshot",
+    "accessMode": "read",
+    "ownerKind": "source",
+    "owner": "wms",
+    "name": "库存快照",
+    "description": "WMS 库存快照（只读）",
+    "upstream": {
+      "kind": "http",
+      "path": "/wms/inventory/snapshot"
+    }
+  },
+  {
+    "code": "wms.logistics-order",
+    "entity": "LogisticsOrder",
+    "accessMode": "write",
+    "ownerKind": "source",
+    "owner": "wms",
+    "name": "物流单回写",
+    "description": "向 WMS 写入物流单（db-write 直写库，单事务内参数化执行）",
+    "upstream": {
+      "kind": "db-write",
+      "statement": "insert into t_logistics_order(order_no, sku, qty) output inserted.id values (@orderNo, @sku, @qty)",
+      "params": [
+        "orderNo",
+        "sku",
+        "qty"
+      ],
+      "paramTypes": {
+        "orderNo": "string",
+        "sku": "string",
+        "qty": "number"
+      }
+    }
+  },
+  {
+    "code": "order-sync.sync-logs",
+    "entity": "OrderSyncLog",
+    "name": "OrderSyncLog",
+    "description": "订单同步日志",
+    "accessMode": "read",
+    "ownerKind": "app",
+    "owner": "order-sync",
+    "upstream": {
+      "kind": "app",
+      "path": "/integrations/order-sync/sync-logs"
+    }
+  }
+]

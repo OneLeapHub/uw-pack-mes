@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>超焊 · 板包车间生产管理系统 · 集成身份入口</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #17201d;
+        --muted: #5d6b66;
+        --line: #dbe4e0;
+        --paper: #f4f7f5;
+        --surface: #ffffff;
+        --accent: #0f6b57;
+        --accent-dark: #0a4d3f;
+        --accent-soft: #e8f3ee;
+        --danger: #a63c2f;
+        --danger-soft: #fbefed;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; min-height: 100%; }
+      body {
+        font-family: "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, -apple-system, sans-serif;
+        background:
+          radial-gradient(circle at 12% 8%, rgba(15, 107, 87, 0.1), transparent 36%),
+          radial-gradient(circle at 88% 92%, rgba(216, 178, 94, 0.12), transparent 34%),
+          var(--paper);
+        color: var(--ink);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 32px 16px;
+      }
+      #app { width: 100%; max-width: 560px; }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        box-shadow: 0 18px 50px rgba(20, 42, 35, 0.08);
+        padding: 28px;
+      }
+      .eyebrow {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        color: #3f7767;
+        margin-bottom: 8px;
+      }
+      h1 { font-size: 22px; margin: 0 0 8px; letter-spacing: -0.01em; }
+      p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
+      .status { display: flex; align-items: center; gap: 10px; margin-top: 20px; font-size: 14px; }
+      .dot {
+        width: 10px; height: 10px; border-radius: 999px; background: var(--accent);
+        box-shadow: 0 0 0 5px var(--accent-soft);
+      }
+      .dot.pulse { animation: pulse 1.2s ease-in-out infinite; }
+      .dot.bad { background: var(--danger); box-shadow: 0 0 0 5px var(--danger-soft); }
+      @keyframes pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+      .kv { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 6px; }
+      .kv-row {
+        display: flex; justify-content: space-between; gap: 18px;
+        padding: 10px 0; border-bottom: 1px dashed var(--line); font-size: 13.5px;
+      }
+      .kv-row:last-child { border-bottom: 0; }
+      .kv-row span:first-child { color: var(--muted); flex: none; }
+      .kv-row span:last-child { font-weight: 600; text-align: right; word-break: break-all; }
+      .badge {
+        display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px;
+        background: var(--accent-soft); color: var(--accent-dark); font-size: 12px; font-weight: 650;
+      }
+      .badge.bad { background: var(--danger-soft); color: var(--danger); }
+      .actions { display: flex; gap: 10px; margin-top: 22px; flex-wrap: wrap; }
+      a.btn, button.btn, select.btn {
+        appearance: none; border: 1px solid var(--line); background: #fff; color: var(--ink);
+        text-decoration: none; font-weight: 600; font-size: 13px; padding: 9px 14px;
+        border-radius: 10px; cursor: pointer;
+      }
+      a.btn.primary, button.btn.primary {
+        background: var(--accent); border-color: var(--accent); color: #fff;
+      }
+      button.btn:disabled, select.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+      .role-admin { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 14px; }
+      .role-admin h2 { font-size: 14px; margin: 0 0 4px; }
+      .role-row {
+        display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+        padding: 9px 0; border-bottom: 1px dashed var(--line);
+      }
+      .role-row:last-child { border-bottom: 0; }
+      .role-row .who { flex: 1 1 140px; min-width: 0; font-size: 12.5px; }
+      .role-row .who b { display: block; font-size: 13px; }
+      .role-row .who span { color: var(--muted); word-break: break-all; }
+      .role-row select.btn, .role-row button.btn { padding: 6px 9px; font-size: 12px; border-radius: 8px; }
+      .role-msg { margin-top: 8px; font-size: 12px; color: var(--muted); min-height: 18px; }
+      .p4 { border-color: #edc7c1; }
+      .p4 h1 { color: var(--danger); }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 12px; background: #f1f5f3; padding: 1px 5px; border-radius: 5px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app" data-step="idle"></div>
+    <script>
+      (function () {
+        var app = document.getElementById('app');
+        var params = new URLSearchParams(location.search);
+        var hash = location.hash || '';
+
+        function el(tag, cls, text) {
+          var node = document.createElement(tag);
+          if (cls) node.className = cls;
+          if (text !== undefined) node.textContent = text;
+          return node;
+        }
+
+        function card(step) {
+          app.innerHTML = '';
+          app.setAttribute('data-step', step);
+          var box = el('main', 'card' + (step === 'P4' ? ' p4' : ''));
+          app.appendChild(box);
+          return box;
+        }
+
+        function kv(box, label, value, badge) {
+          var row = el('div', 'kv-row');
+          row.appendChild(el('span', '', label));
+          var right = el('span');
+          if (badge) right.appendChild(el('span', 'badge' + (badge === 'bad' ? ' bad' : ''), value));
+          else right.textContent = value;
+          row.appendChild(right);
+          box.appendChild(row);
+        }
+
+        function renderP4(reason) {
+          var safeReason = reason || '票据无效或已过期';
+          try {
+            history.replaceState(null, '', '/#p4?reason=' + encodeURIComponent(safeReason));
+          } catch (_) {}
+          document.title = 'P4 · 验票未通过';
+          var box = card('P4');
+          box.appendChild(el('div', 'eyebrow', 'P4 · 集成身份验票'));
+          box.appendChild(el('h1', '', 'P4 · 验票未通过'));
+          box.appendChild(el('p', '', '集成中心票据校验或兑换失败，未建立本地会话。请返回集成中心首页应用卡片重新进入。'));
+          var status = el('div', 'status');
+          status.appendChild(el('span', 'dot bad'));
+          status.appendChild(el('span', '', '已拒绝：' + safeReason));
+          box.appendChild(status);
+          var actions = el('div', 'actions');
+          var code = el('code', '', 'step=P4');
+          actions.appendChild(code);
+          box.appendChild(actions);
+        }
+
+        function idle() {
+          document.title = '超焊 · 板包车间生产管理系统 · 集成身份入口';
+          var box = card('idle');
+          box.appendChild(el('div', 'eyebrow', 'uw-pack-mes · 超焊 / 板包车间生产管理'));
+          box.appendChild(el('h1', '', '集成身份入口'));
+          box.appendChild(el('p', '', '本系统通过集成中心票据登录。请从集成中心首页的应用卡片进入，系统会自动携带 #ticket= 并建立本地会话。'));
+          var status = el('div', 'status');
+          status.appendChild(el('span', 'dot'));
+          status.appendChild(el('span', '', '等待集成中心票据'));
+          box.appendChild(status);
+        }
+
+        function renderSession(data) {
+          document.title = '已登录 · uw-pack-mes';
+          var identity = data.identity || data;
+          var box = card('session');
+          box.appendChild(el('div', 'eyebrow', 'uw-pack-mes · 集成身份会话'));
+          box.appendChild(el('h1', '', '登录成功'));
+          box.appendChild(el('p', '', '已通过集成中心验票并建立本地会话。本地仅保存 identity_key 与应用内角色映射。'));
+          var status = el('div', 'status');
+          status.appendChild(el('span', 'dot'));
+          status.appendChild(el('span', '', '本地会话已生效'));
+          box.appendChild(status);
+          kv(box, '姓名', identity.displayName || '—');
+          kv(box, 'identityKey', identity.identityKey || '—');
+          kv(box, '应用内角色', (identity.roles || []).join('、') || identity.roleCode || '—', 'ok');
+          kv(box, '部门', identity.dept || '—');
+          kv(box, '全局身份', identity.globalRole || '—');
+          kv(box, '账号状态', identity.status === 'active' ? '在职可用' : String(identity.status || '—'));
+          if (data.roleReport) {
+            kv(
+              box,
+              '角色已回传',
+              data.roleReport.ok ? 'accepted = ' + data.roleReport.accepted : '回传失败：' + (data.roleReport.error || '未知'),
+              data.roleReport.ok ? 'ok' : 'bad'
+            );
+          }
+          var actions = el('div', 'actions');
+          var refresh = el('button', 'btn', '刷新会话');
+          refresh.type = 'button';
+          refresh.addEventListener('click', checkSession);
+          actions.appendChild(refresh);
+          box.appendChild(actions);
+          if (identity.roleCode === 'admin') renderRoleAdmin(box);
+        }
+
+        var ROLE_OPTIONS = [
+          ['admin', '系统管理员'],
+          ['manager', '主管'],
+          ['statistician', '统计员'],
+          ['warehouse', '仓储员'],
+          ['quality', '品质员'],
+          ['leader', '班组长'],
+          ['worker', '员工'],
+          ['viewer', '只读'],
+        ];
+
+        function renderRoleAdmin(box) {
+          var section = el('div', 'role-admin');
+          section.appendChild(el('h2', '', '本地角色管理'));
+          section.appendChild(el('p', '', '变更后立即全量回传集成中心角色快照（角色事实仍以本地映射为准）。'));
+          var listNode = el('div', '', '正在加载本地映射…');
+          var msg = el('div', 'role-msg', '');
+          section.appendChild(listNode);
+          section.appendChild(msg);
+          box.appendChild(section);
+
+          fetch('/api/hub/state', { credentials: 'same-origin', cache: 'no-store' })
+            .then(function (res) {
+              return res.json().then(function (data) { return { ok: res.ok, data: data }; });
+            })
+            .then(function (r) {
+              if (!r.ok) {
+                listNode.textContent = '无法加载本地角色映射：' + ((r.data && r.data.message) || '请刷新重试');
+                return;
+              }
+              listNode.textContent = '';
+              var identities = (r.data && r.data.identities) || [];
+              if (!identities.length) {
+                listNode.textContent = '暂无本地映射';
+                return;
+              }
+              identities.forEach(function (item) {
+                var row = el('div', 'role-row');
+                var who = el('div', 'who');
+                who.appendChild(el('b', '', item.displayName || item.identityKey));
+                who.appendChild(el('span', '', item.identityKey + (item.frozen ? ' · 已冻结' : '')));
+                row.appendChild(who);
+                var select = el('select', 'btn');
+                select.setAttribute('aria-label', '选择角色');
+                ROLE_OPTIONS.forEach(function (opt) {
+                  var o = document.createElement('option');
+                  o.value = opt[0];
+                  o.textContent = opt[1];
+                  if (item.roleCode === opt[0]) o.selected = true;
+                  select.appendChild(o);
+                });
+                var btn = el('button', 'btn', '保存并回传');
+                btn.type = 'button';
+                if (item.frozen) {
+                  select.disabled = true;
+                  btn.disabled = true;
+                }
+                btn.addEventListener('click', function () {
+                  select.disabled = true;
+                  btn.disabled = true;
+                  msg.textContent = '正在保存并回传…';
+                  fetch('/api/hub/role', {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    credentials: 'same-origin',
+                    cache: 'no-store',
+                    body: JSON.stringify({ identityKey: item.identityKey, roleCode: select.value }),
+                  })
+                    .then(function (res) {
+                      return res.json().catch(function () { return {}; }).then(function (data) {
+                        return { ok: res.ok, data: data };
+                      });
+                    })
+                    .then(function (res) {
+                      if (!res.ok) {
+                        msg.textContent = '保存失败：' + ((res.data && res.data.message) || '请重试');
+                        select.disabled = false;
+                        btn.disabled = false;
+                        return;
+                      }
+                      var accepted = res.data && res.data.roleReport ? res.data.roleReport.accepted : 0;
+                      msg.textContent = '已保存并全量回传，accepted = ' + accepted;
+                      renderSession({ identity: res.data.identity, roleReport: res.data.roleReport });
+                    })
+                    .catch(function () {
+                      msg.textContent = '保存失败：网络异常';
+                      select.disabled = false;
+                      btn.disabled = false;
+                    });
+                });
+                row.appendChild(select);
+                row.appendChild(btn);
+                listNode.appendChild(row);
+              });
+            })
+            .catch(function () {
+              listNode.textContent = '无法加载本地角色映射';
+            });
+        }
+
+        function probeSession() {
+          fetch('/api/hub/me', { credentials: 'same-origin', cache: 'no-store' })
+            .then(function (res) {
+              return res.json().catch(function () { return {}; }).then(function (data) {
+                return { ok: res.ok, data: data };
+              });
+            })
+            .then(function (r) {
+              if (r.ok) renderSession(r.data);
+              else idle();
+            })
+            .catch(function () {
+              idle();
+            });
+        }
+
+        function checkSession() {
+          app.innerHTML = '';
+          app.setAttribute('data-step', 'loading');
+          var box = card('loading');
+          box.appendChild(el('div', 'eyebrow', 'uw-pack-mes · 集成身份会话'));
+          box.appendChild(el('h1', '', '正在读取本地会话…'));
+          var status = el('div', 'status');
+          status.appendChild(el('span', 'dot pulse'));
+          status.appendChild(el('span', '', '请稍候'));
+          box.appendChild(status);
+          fetch('/api/hub/me', { credentials: 'same-origin', cache: 'no-store' })
+            .then(function (res) {
+              return res.json().then(function (data) { return { ok: res.ok, data: data }; });
+            })
+            .then(function (r) {
+              if (!r.ok) {
+                renderIdleWithMessage(r.data && r.data.message ? r.data.message : '当前没有有效的本地会话');
+                return;
+              }
+              renderSession(r.data);
+            })
+            .catch(function () {
+              renderIdleWithMessage('本地会话服务暂不可用');
+            });
+        }
+
+        function renderIdleWithMessage(message) {
+          var box = card('idle');
+          document.title = '超焊 · 板包车间生产管理系统 · 集成身份入口';
+          box.appendChild(el('div', 'eyebrow', 'uw-pack-mes · 超焊 / 板包车间生产管理'));
+          box.appendChild(el('h1', '', '集成身份入口'));
+          box.appendChild(el('p', '', '本系统通过集成中心票据登录。请从集成中心首页的应用卡片进入，系统会自动携带 #ticket= 并建立本地会话。'));
+          var status = el('div', 'status');
+          status.appendChild(el('span', 'dot bad'));
+          status.appendChild(el('span', '', message || '等待集成中心票据'));
+          box.appendChild(status);
+        }
+
+        function login(ticket) {
+          app.innerHTML = '';
+          app.setAttribute('data-step', 'loading');
+          var box = card('loading');
+          box.appendChild(el('div', 'eyebrow', 'uw-pack-mes · 集成身份验票'));
+          box.appendChild(el('h1', '', '正在验证集成中心票据…'));
+          box.appendChild(el('p', '', '正在执行 JWKS 离线验签、票据兑换与账号画像拉取，请勿关闭页面。'));
+          var status = el('div', 'status');
+          status.appendChild(el('span', 'dot pulse'));
+          status.appendChild(el('span', '', '验票中'));
+          box.appendChild(status);
+          fetch('/api/hub/ticket-login', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            credentials: 'same-origin',
+            cache: 'no-store',
+            body: JSON.stringify({ ticket: ticket }),
+          })
+            .then(function (res) {
+              return res.json().catch(function () { return {}; }).then(function (data) {
+                return { ok: res.ok, status: res.status, data: data };
+              });
+            })
+            .then(function (r) {
+              if (!r.ok) {
+                var reason = (r.data && r.data.message) || '验票失败（HTTP ' + r.status + '）';
+                renderP4(reason);
+                return;
+              }
+              try {
+                history.replaceState(null, '', '/#session');
+              } catch (_) {}
+              renderSession(r.data);
+            })
+            .catch(function () {
+              renderP4('验票服务暂不可用');
+            });
+        }
+
+        if (hash.indexOf('#p4') === 0) {
+          var q = hash.indexOf('?');
+          var reason = '';
+          if (q >= 0) {
+            try { reason = new URLSearchParams(hash.slice(q + 1)).get('reason') || ''; } catch (_) {}
+          }
+          renderP4(reason);
+        } else if (hash.indexOf('#ticket=') === 0) {
+          var rawTicket = hash.slice('#ticket='.length);
+          var ticket = rawTicket;
+          try { ticket = decodeURIComponent(rawTicket); } catch (_) {}
+          try { history.replaceState(null, '', '/'); } catch (_) {}
+          if (!ticket.trim()) renderP4('缺少票据');
+          else login(ticket.trim());
+        } else if (params.get('ticket')) {
+          var queryTicket = params.get('ticket');
+          try { history.replaceState(null, '', '/'); } catch (_) {}
+          login(queryTicket);
+        } else if (hash === '#session') {
+          checkSession();
+        } else {
+          probeSession();
+        }
+      })();
+    </script>
+  </body>
+</html>

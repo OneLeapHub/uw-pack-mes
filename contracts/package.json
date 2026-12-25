@@ -1,0 +1,15 @@
+{
+  "name": "@hub/contracts",
+  "version": "1.0.0",
+  "description": "集成中心契约包（R1 契约仓，只读包；写权在平台侧）",
+  "private": true,
+  "contractVersion": "contract-r7",
+  "compatibleSince": "contract-r7",
+  "files": [
+    "ownership.json",
+    "error-codes.json",
+    "resources.json",
+    "meta.json",
+    "meta"
+  ]
+}
