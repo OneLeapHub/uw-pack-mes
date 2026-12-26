@@ -423,6 +423,10 @@ async function bootstrapMesApi() {
   }
   setStage('migrate');
   const prismaBin = path.join(API_DIR, 'node_modules/.bin/prisma');
+  // 沙箱历史修复：0003 初版在 MariaDB 上不识别 `DROP CHECK` 导致迁移失败并残留 failed 记录（P3009），
+  // 后续版本已改为兼容 MySQL 8 / MariaDB 的 `DROP CONSTRAINT`；这里在启动时自动把失败记录标记为 rolled-back 后重跑。
+  const repairMigration = '0003_master_change_log_delete_action';
+  let migrationRepairTried = false;
   let migrated = false;
   for (let attempt = 1; attempt <= 45 && !shutdown; attempt += 1) {
     bootstrapState.attempts = attempt;
@@ -435,7 +439,20 @@ async function bootstrapMesApi() {
       migrated = true;
       break;
     }
-    setStage('migrate-retry', { lastError: (r.error || `exit code=${r.code}`).slice(-1600) });
+    const errText = r.error || '';
+    if (!migrationRepairTried && errText.includes('P3009') && errText.includes(repairMigration)) {
+      migrationRepairTried = true;
+      bootstrapState.migrationRepair = 'running';
+      const rr = await runCommand(
+        prismaBin,
+        ['migrate', 'resolve', '--rolled-back', repairMigration, '--schema', 'prisma/schema.prisma'],
+        { cwd: API_DIR, env: process.env },
+      );
+      bootstrapState.migrationRepair = rr.code === 0 ? 'resolved-rolled-back' : `failed code=${rr.code}`;
+      record(`迁移失败记录自动修复 ${repairMigration}：${bootstrapState.migrationRepair}`);
+      if (rr.code === 0) continue;
+    }
+    setStage('migrate-retry', { lastError: (errText || `exit code=${r.code}`).slice(-1600) });
     log(`等待 MySQL / prisma migrate deploy（第 ${attempt}/45 次，code=${r.code ?? 'err'}）`);
     await sleep(2000);
   }
