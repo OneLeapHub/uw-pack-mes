@@ -1,0 +1,162 @@
+/* M9 退货返工 / 异常闭环 —— PC 端补充样式（品质、仓储、班组长） */
+.rt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.rt-head h3 {
+  margin: 0;
+}
+.rt-stats {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.rt-tip {
+  margin: 8px 0 10px;
+}
+.rt-form {
+  display: grid;
+  grid-template-columns: minmax(240px, 1.8fr) 120px 160px minmax(200px, 1.4fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+.rt-form label {
+  display: block;
+  font-size: 12px;
+  font-weight: 650;
+  color: #46544a;
+  margin-bottom: 4px;
+}
+.rt-form input,
+.rt-form select {
+  width: 100%;
+}
+.rt-sel-hint {
+  margin-top: 8px;
+}
+.rt-log-pick {
+  margin-top: 8px;
+}
+.rt-empty-tasks {
+  margin-top: 8px;
+  text-align: left;
+  padding: 10px 0;
+}
+.rt-warn-text {
+  color: #b45309;
+}
+.rt-wh-ops {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.rt-assign {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.lp-tab-badge {
+  display: inline-block;
+  min-width: 16px;
+  height: 16px;
+  line-height: 16px;
+  padding: 0 4px;
+  margin-left: 4px;
+  border-radius: 9px;
+  background: #d97706;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+}
+.rt-modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: rgba(15, 26, 45, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.rt-modal {
+  width: min(520px, 100%);
+  background: #fff;
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(10, 25, 50, 0.3);
+  overflow: hidden;
+}
+.rt-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid #e7ecf2;
+}
+.rt-modal-head h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.rt-modal-x {
+  border: 0;
+  background: transparent;
+  font-size: 22px;
+  line-height: 1;
+  color: #6b7280;
+  cursor: pointer;
+}
+.rt-modal-body {
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 60vh;
+  overflow: auto;
+}
+.rt-modal-body label {
+  display: block;
+  font-size: 12px;
+  font-weight: 650;
+  color: #374151;
+  margin-top: 4px;
+}
+.rt-modal-body input,
+.rt-modal-body select {
+  width: 100%;
+}
+.rt-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid #e7ecf2;
+  background: #f8fafc;
+}
+.rt-kv {
+  display: flex;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.rt-kv span {
+  flex: none;
+  width: 64px;
+  color: #6b7280;
+}
+.rt-kv b {
+  font-weight: 600;
+  color: #111827;
+}
+.rt-modal-warn {
+  background: #fff7e6;
+  border: 1px solid #f7d69a;
+  color: #92400e;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  line-height: 1.55;
+}

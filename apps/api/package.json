@@ -1,0 +1,46 @@
+{
+  "name": "@mes-v05/api",
+  "version": "0.5.0",
+  "private": true,
+  "scripts": {
+    "build": "nest build",
+    "start:dev": "nest start --watch",
+    "start:prod": "node dist/main.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate dev",
+    "prisma:deploy": "prisma migrate deploy",
+    "prisma:seed": "tsx prisma/seed.ts",
+    "test:e2e": "tsx test/smoke.ts",
+    "test:worker": "tsx test/worker-e2e.ts",
+    "test:leader": "tsx test/leader-e2e.ts",
+    "test:stats": "tsx test/stats-e2e.ts",
+    "test:manager": "tsx test/manager-e2e.ts",
+    "test:warehouse": "tsx test/warehouse-e2e.ts",
+    "test:quality": "tsx test/quality-e2e.ts",
+    "test:returns": "tsx test/returns-e2e.ts",
+    "test:admin": "tsx test/admin-e2e.ts",
+    "kingdee:sync-hub": "tsx scripts/sync-kingdee-from-hub.ts"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/core": "^11.0.0",
+    "@nestjs/platform-express": "^11.0.0",
+    "@prisma/client": "^6.0.0",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.14.1",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^16.4.7",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^11.0.0",
+    "@types/cookie-parser": "^1.4.8",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.0",
+    "prisma": "^6.0.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

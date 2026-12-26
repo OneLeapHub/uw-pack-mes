@@ -1,14 +1,42 @@
-# uw-pack-mes 集成中心适配器（零依赖 Node 22）
-# 只包含 apps/hub-adapter，不依赖 MES 数据库与 MES 业务 API
-# 平台容器规范：容器内固定监听 3000（由 docker-compose.yml 的 environment 锁定）
-FROM node:22-alpine
+# uw-pack-mes 集成中心沙箱一体化镜像
+# 单容器监听 3000：网关统一承载 hub-adapter（验票/own 实体/role-report）、MES Nest API、PC/H5 前端。
+# MySQL 由 docker-compose.yml 的 mysql 服务提供（平台容器规范：app 容器固定名 ${HUB_SYSTEM_ID}、不写 ports）。
+FROM node:22-bookworm-slim AS builder
+WORKDIR /app
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends openssl ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+RUN corepack enable && corepack prepare pnpm@9.15.4 --activate
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY apps ./apps
+RUN pnpm install --frozen-lockfile
+RUN pnpm --filter @mes-v05/api prisma:generate \
+  && pnpm --filter @mes-v05/api build \
+  && pnpm --filter @mes-v05/web build
 
-WORKDIR /app/apps/hub-adapter
+FROM node:22-bookworm-slim AS runner
+WORKDIR /app
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends openssl ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production \
-    PORT=3000
+    TZ=Asia/Shanghai \
+    PORT=3000 \
+    HOST=0.0.0.0 \
+    HUB_ADAPTER_PORT=3101 \
+    MES_API_PORT=3102 \
+    AUTH_MODE=mock \
+    ALLOW_DEMO_SEED=true \
+    APP_FAKE_NOW=2026-12-15T09:00:00+08:00 \
+    STORAGE_DIR=/app/data/storage \
+    HUB_STATE_FILE=/app/data/state.json
 
-COPY apps/hub-adapter ./
+# 复用构建阶段的依赖与产物（保持 pnpm symlink 结构）
+COPY --from=builder /app /app
+# 非 workspace 的 Hub 适配器与一体化网关直接来自构建上下文
+COPY apps/hub-adapter ./apps/hub-adapter
+COPY apps/sandbox-gateway ./apps/sandbox-gateway
+RUN mkdir -p /app/data/storage
 
-# 仅文档性声明，不代表对外发布端口；对外由 Caddy 子域反代
 EXPOSE 3000
-CMD ["node", "server.mjs"]
+CMD ["node", "apps/sandbox-gateway/server.mjs"]

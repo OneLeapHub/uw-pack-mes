@@ -1,0 +1,290 @@
+#!/usr/bin/env node
+/**
+ * uw-pack-mes 沙箱一体化网关（零依赖，监听 3000）
+ *
+ * 路由：
+ *   /healthz                        → 网关直接 200 {"ok":true}（不依赖 DB，平台探活/探针用）
+ *   /integrations/*                 → hub-adapter（own 实体读写游标）
+ *   /api/hub/*                      → hub-adapter（验票、profile、role-report、本地角色管理）
+ *   /hub-console                    → hub-adapter 身份会话/本地角色管理页
+ *   /api/v1/*                       → MES Nest API（启动时先 migrate deploy，空库自动 seed，再拉起）
+ *   其他                            → MES 前端 dist（/h5* → h5.html，其余 → pc.html + 静态资源）
+ *
+ * 进程：
+ *   - hub-adapter 启动即拉起（PORT 用 HUB_ADAPTER_PORT=3101，避免抢占 3000）
+ *   - MES API 由网关引导：等 MySQL 可迁移 → prisma migrate deploy → 空库 seed → 拉起 API（3102）
+ *   - 本地联调可设 MES_EXTERNAL_API=true，网关只反代已有 MES API，不跑迁移/seed/子进程
+ */
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '../..');
+const API_DIR = path.join(ROOT, 'apps/api');
+const DIST_DIR = path.join(ROOT, 'apps/web/dist');
+
+const HOST = process.env.HOST || '0.0.0.0';
+const PORT = Number(process.env.PORT || 3000);
+const ADAPTER_PORT = Number(process.env.HUB_ADAPTER_PORT || 3101);
+const API_PORT = Number(process.env.MES_API_PORT || 3102);
+const EXTERNAL_API = process.env.MES_EXTERNAL_API === 'true';
+const LOG_PREFIX = '[mes-sandbox]';
+const log = (...args) => console.log(LOG_PREFIX, ...args);
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon',
+  '.webp': 'image/webp',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.map': 'application/json; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+let shutdown = false;
+/** @type {import('node:child_process').ChildProcess | null} */
+let adapterChild = null;
+/** @type {import('node:child_process').ChildProcess | null} */
+let apiChild = null;
+
+function spawnAdapter() {
+  adapterChild = spawn(process.execPath, [path.join(ROOT, 'apps/hub-adapter/server.mjs')], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      PORT: String(ADAPTER_PORT),
+      HUB_ADAPTER_PORT: String(ADAPTER_PORT),
+    },
+    stdio: 'inherit',
+  });
+  adapterChild.on('exit', (code, signal) => {
+    if (!shutdown) log(`hub-adapter 退出 code=${code} signal=${signal}`);
+  });
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function runCommand(cmd, args, opts = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { stdio: 'inherit', ...opts });
+    child.on('error', (err) => resolve({ code: -1, error: err.message }));
+    child.on('exit', (code) => resolve({ code: code ?? -1 }));
+  });
+}
+
+function spawnApi() {
+  if (shutdown) return;
+  apiChild = spawn(process.execPath, [path.join(API_DIR, 'dist/main.js')], {
+    cwd: API_DIR,
+    env: {
+      ...process.env,
+      PORT: String(API_PORT),
+      AUTH_MODE: process.env.AUTH_MODE || 'mock',
+      COOKIE_SECURE: process.env.COOKIE_SECURE || 'false',
+      STORAGE_DIR: process.env.STORAGE_DIR || path.join(ROOT, 'data/storage'),
+      APP_FAKE_NOW: process.env.APP_FAKE_NOW || '2026-12-15T09:00:00+08:00',
+    },
+    stdio: 'inherit',
+  });
+  apiChild.on('exit', (code, signal) => {
+    apiChild = null;
+    if (!shutdown) {
+      log(`MES API 退出 code=${code} signal=${signal}，3 秒后重启`);
+      setTimeout(spawnApi, 3000);
+    }
+  });
+}
+
+async function bootstrapMesApi() {
+  if (EXTERNAL_API) {
+    log(`外部 MES API 模式：/api/v1 → 127.0.0.1:${API_PORT}`);
+    return;
+  }
+  const prismaBin = path.join(API_DIR, 'node_modules/.bin/prisma');
+  let migrated = false;
+  for (let attempt = 1; attempt <= 45 && !shutdown; attempt += 1) {
+    const r = await runCommand(prismaBin, ['migrate', 'deploy', '--schema', 'prisma/schema.prisma'], {
+      cwd: API_DIR,
+      env: process.env,
+    });
+    if (r.code === 0) {
+      migrated = true;
+      break;
+    }
+    log(`等待 MySQL / prisma migrate deploy（第 ${attempt}/45 次，code=${r.code ?? 'err'}）`);
+    await sleep(2000);
+  }
+  if (!migrated) {
+    log('数据库迁移未成功：MES API 暂不启动（网关与 hub-adapter 仍可用）');
+    return;
+  }
+  const seeded = await runCommand(
+    process.execPath,
+    [path.join(API_DIR, 'scripts/seed-if-empty.mjs')],
+    {
+      cwd: API_DIR,
+      env: { ...process.env, ALLOW_DEMO_SEED: process.env.ALLOW_DEMO_SEED || 'true' },
+    },
+  );
+  if (seeded.code !== 0) log(`演示种子检查失败 code=${seeded.code ?? 'err'}（继续启动 API，由 /api/v1/health 反映数据库状态）`);
+  spawnApi();
+}
+
+function writeJson(res, status, body) {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(text),
+    'cache-control': 'no-store',
+  });
+  res.end(text);
+}
+
+function proxy(req, res, targetPort, targetPath) {
+  const headers = { ...req.headers, host: `127.0.0.1:${targetPort}` };
+  if (req.headers['x-forwarded-host'] === undefined) headers['x-forwarded-host'] = req.headers.host || '';
+  headers['x-forwarded-proto'] = req.headers['x-forwarded-proto'] || 'https';
+  const upstream = http.request(
+    { hostname: '127.0.0.1', port: targetPort, method: req.method, path: targetPath ?? req.url, headers },
+    (upRes) => {
+      res.writeHead(upRes.statusCode || 502, upRes.headers);
+      upRes.pipe(res);
+    },
+  );
+  upstream.on('error', (err) => {
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
+    writeJson(res, 503, {
+      code: 503,
+      message: 'MES 服务正在启动或暂不可用，请稍后重试',
+      detail: err?.code || err?.message || 'upstream error',
+    });
+  });
+  req.pipe(upstream);
+}
+
+function safeStaticPath(urlPath) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(urlPath.split('?')[0]);
+  } catch {
+    return null;
+  }
+  if (decoded.includes('\0')) return null;
+  const candidate = path.resolve(DIST_DIR, `.${decoded}`);
+  if (candidate !== DIST_DIR && !candidate.startsWith(DIST_DIR + path.sep)) return null;
+  return candidate;
+}
+
+function serveFile(res, filePath, cacheControl) {
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    return false;
+  }
+  if (!stat.isFile()) return false;
+  const ext = path.extname(filePath).toLowerCase();
+  res.writeHead(200, {
+    'content-type': MIME[ext] || 'application/octet-stream',
+    'content-length': stat.size,
+    'cache-control': cacheControl || (filePath.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=2592000, immutable' : 'no-cache'),
+  });
+  fs.createReadStream(filePath).pipe(res);
+  return true;
+}
+
+function serveFrontend(req, res, urlPath) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    writeJson(res, 405, { code: 405, message: 'method not allowed' });
+    return;
+  }
+  const isH5 = urlPath === '/h5' || urlPath.startsWith('/h5/');
+  const ext = path.extname(urlPath);
+  if (ext) {
+    const filePath = safeStaticPath(urlPath);
+    if (filePath && serveFile(res, filePath)) return;
+    writeJson(res, 404, { code: 404, message: '资源不存在' });
+    return;
+  }
+  const entry = path.join(DIST_DIR, isH5 ? 'h5.html' : 'pc.html');
+  if (!serveFile(res, entry, 'no-cache')) {
+    writeJson(res, 503, { code: 503, message: '前端尚未构建（apps/web/dist 缺失）' });
+  }
+}
+
+const server = http.createServer((req, res) => {
+  const urlPath = (req.url || '/').split('?')[0];
+  if (urlPath === '/healthz') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      writeJson(res, 405, { ok: false });
+      return;
+    }
+    const body = '{"ok":true}';
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(body), 'cache-control': 'no-store' });
+    res.end(req.method === 'HEAD' ? undefined : body);
+    return;
+  }
+  if (urlPath === '/integrations' || urlPath.startsWith('/integrations/') || urlPath.startsWith('/api/hub/')) {
+    proxy(req, res, ADAPTER_PORT);
+    return;
+  }
+  if (urlPath === '/hub-console' || urlPath === '/hub-console/' || urlPath.startsWith('/hub-console/')) {
+    if (urlPath === '/hub-console' || urlPath.startsWith('/hub-console/')) {
+      proxy(req, res, ADAPTER_PORT, '/');
+      return;
+    }
+  }
+  if (urlPath.startsWith('/api/v1/') || urlPath === '/api/v1') {
+    proxy(req, res, API_PORT);
+    return;
+  }
+  serveFrontend(req, res, urlPath);
+});
+
+server.listen(PORT, HOST, () => {
+  log(`gateway listening on http://${HOST}:${PORT}`);
+  spawnAdapter();
+  void bootstrapMesApi();
+});
+
+function stopChildren() {
+  shutdown = true;
+  for (const child of [apiChild, adapterChild]) {
+    if (child && !child.killed) {
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+process.on('SIGTERM', () => {
+  stopChildren();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 3000).unref();
+});
+process.on('SIGINT', () => {
+  stopChildren();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 3000).unref();
+});

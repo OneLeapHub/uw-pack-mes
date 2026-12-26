@@ -1,0 +1,155 @@
+/* ===== 主管 H5 应用壳与通用按钮（v0.5 原型 teal 主题） ===== */
+.mgr-h5-app,
+.mgr-modal-mask.mgr-h5-mask,
+.mgr-confirm-mask {
+  --paper: #f2f3ee;
+  --surface: #fff;
+  --surface-2: #f8f9f5;
+  --ink: #151c19;
+  --muted: #657066;
+  --line: #dde1d8;
+  --line-strong: #c8cec2;
+  --accent: #0f6b57;
+  --accent-dark: #0b4f41;
+  --accent-soft: #e8f2ee;
+  --amber: #a2650f;
+  --amber-soft: #fbf1df;
+  --red: #b3261e;
+  --red-soft: #fbeceb;
+  --blue: #245b9e;
+  --blue-soft: #e9f0f9;
+  --shadow: 0 1px 2px rgba(21, 28, 25, 0.05), 0 10px 30px rgba(21, 28, 25, 0.06);
+  --r: 12px;
+  color: var(--ink);
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 14.5px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 原型基础重置（低优先级，让组件类样式正常覆盖） */
+:where(.mgr-h5-app, .mgr-modal-mask.mgr-h5-mask, .mgr-confirm-mask) button {
+  font: inherit;
+  cursor: pointer;
+  color: inherit;
+}
+:where(.mgr-h5-app, .mgr-modal-mask.mgr-h5-mask, .mgr-confirm-mask) :where(input, select, textarea) {
+  font: inherit;
+}
+:where(.mgr-modal-mask.mgr-h5-mask) label {
+  display: block;
+  font-size: 12.5px;
+  color: #4a544c;
+  margin: 10px 0 5px;
+  font-weight: 600;
+}
+
+.mgr-h5-app.app-shell {
+  display: block;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  padding: 0;
+  margin: 0;
+}
+.mgr-h5-app.app-shell .h5.mgr-h5-phone {
+  width: 100%;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: #f1f5f5;
+}
+.mgr-h5-app.app-shell .h5-in {
+  border-radius: 0;
+  height: 100%;
+  background: #f1f5f5;
+}
+@media (max-width: 520px) {
+  .mgr-h5-app.app-shell .h5.mgr-h5-phone {
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    border-radius: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+  .mgr-h5-app.app-shell .h5-in {
+    border-radius: 0;
+  }
+}
+
+.mgr-h5-app .pill.p-teal {
+  color: #0b626a;
+  background: #e6f4f5;
+  border-color: #c4e2e5;
+}
+.mgr-h5-app .pill.p-purple {
+  color: #4f3d8a;
+  background: #f0edfa;
+  border-color: #dcd4f2;
+}
+
+/* 通用按钮（与原型 .btn 规则一致，保持低优先级） */
+:where(.mgr-h5-app, .mgr-modal-mask.mgr-h5-mask, .mgr-confirm-mask) .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid #d3d8cd;
+  background: #fff;
+  border-radius: 9px;
+  padding: 8px 13px;
+  color: #2b342d;
+  font-size: 13.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+:where(.mgr-h5-app, .mgr-modal-mask.mgr-h5-mask, .mgr-confirm-mask) .btn:hover {
+  border-color: #b9c0b0;
+  background: var(--surface-2);
+}
+:where(.mgr-h5-app, .mgr-modal-mask.mgr-h5-mask, .mgr-confirm-mask) .btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+:where(.mgr-h5-app, .mgr-modal-mask.mgr-h5-mask, .mgr-confirm-mask) .btn.primary:hover {
+  background: var(--accent-dark);
+}
+:where(.mgr-h5-app, .mgr-modal-mask.mgr-h5-mask, .mgr-confirm-mask) .btn.danger {
+  color: var(--red);
+  border-color: #eccbc8;
+  background: #fff;
+}
+:where(.mgr-h5-app, .mgr-modal-mask.mgr-h5-mask, .mgr-confirm-mask) .btn.danger:hover {
+  background: var(--red-soft);
+}
+:where(.mgr-h5-app, .mgr-modal-mask.mgr-h5-mask, .mgr-confirm-mask) .btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+:where(.mgr-h5-app, .mgr-modal-mask.mgr-h5-mask, .mgr-confirm-mask) .btn.sm {
+  padding: 5px 9px;
+  font-size: 12.5px;
+  border-radius: 7px;
+}
+.mgr-h5-body .mgr-todo-item > .mgr-actions .btn {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+.mgr-h5-body .mgr-sched .btn.sm {
+  padding: 5px 9px;
+  font-size: 11px;
+}
+
+/* H5 小型辅助文字 */
+.mgr-h5-app .muted {
+  color: var(--muted);
+}
+.mgr-h5-app .small {
+  font-size: 12.5px;
+}

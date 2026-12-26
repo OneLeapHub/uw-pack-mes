@@ -86,17 +86,17 @@ export class AdapterStore {
     fs.renameSync(tmp, this.filePath);
   }
 
-  /** 根据 Hub profile 构造/更新本地轻映射；仅存 identity_key ↔ 角色，不存账号密码会话 */
-  _buildIdentity(profile, previous) {
+  /**
+   * 根据 Hub profile 构造/更新本地轻映射；仅存 identity_key ↔ 角色，不存账号密码会话。
+   * 登录单拉与每日全量都是覆盖式映射：每次按最新 profile 重新推导角色，不保留上一次本地手动角色
+   * （确保建设权/使用权变更后重登，旧角色无残留）；本地手动改角色只在当次会话周期内生效并即时回传。
+   */
+  _buildIdentity(profile) {
     const identityKey = String(profile?.identityKey ?? '').trim();
     if (!identityKey) throw new Error('profile 缺少 identityKey');
     const status = typeof profile.status === 'string' && profile.status ? profile.status : 'unknown';
     const active = status === 'active';
-    const previousLocalRole =
-      previous?.localRoleCode && ROLE_CODES.includes(previous.localRoleCode) && active
-        ? previous.localRoleCode
-        : null;
-    const roleCode = active ? previousLocalRole || inferRoleCode(profile) : null;
+    const roleCode = active ? inferRoleCode(profile) : null;
     return {
       identityKey,
       displayName: profile.displayName ?? identityKey,
@@ -110,7 +110,7 @@ export class AdapterStore {
       title: profile.feishu?.title ?? null,
       roleCode,
       roles: roleCode ? [ROLE_LABELS[roleCode]] : [],
-      localRoleCode: previousLocalRole,
+      localRoleCode: null,
       frozen: !active,
       updatedAt: nowIso(),
     };

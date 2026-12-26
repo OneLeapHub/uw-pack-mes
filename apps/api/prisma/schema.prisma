@@ -1,0 +1,822 @@
+// MES v0.5 数据库 Schema（37 张表）
+// 口径来源：docs/00-v0.5新基线文档/05-MES-v0.5数据库表结构.md
+// 约定：BIGINT UNSIGNED 主键、VARCHAR 枚举 + CHECK（见 0001_init 迁移追加）、逻辑外键 + 索引、无 Prisma relation。
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ========== 组织与账号 ==========
+
+model Workshop {
+  id        BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  code      String   @unique @db.VarChar(32)
+  name      String   @db.VarChar(64)
+  enabled   Boolean  @default(true)
+  sortNo    Int      @default(0) @map("sort_no")
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@map("workshop")
+}
+
+model SysUser {
+  id           BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  employeeNo   String   @unique @map("employee_no") @db.VarChar(32)
+  name         String   @db.VarChar(64)
+  roleCode     String   @map("role_code") @db.VarChar(32)
+  workshopCode String?  @map("workshop_code") @db.VarChar(32)
+  allWorkshops Boolean  @default(false) @map("all_workshops")
+  feishuOpenId String?  @unique @map("feishu_open_id") @db.VarChar(64)
+  enabled      Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([roleCode, workshopCode])
+  @@map("sys_user")
+}
+
+model SysSession {
+  id        BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  sessionId String    @unique @map("session_id") @db.VarChar(64)
+  userId    BigInt    @map("user_id") @db.UnsignedBigInt
+  expiresAt DateTime  @map("expires_at") @db.DateTime(3)
+  revokedAt DateTime? @map("revoked_at") @db.DateTime(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+
+  @@index([userId])
+  @@map("sys_session")
+}
+
+// ========== 基础数据 ==========
+
+model Product {
+  id               BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  materialCode     String    @unique @map("material_code") @db.VarChar(64)
+  name             String    @db.VarChar(128)
+  spec             String?   @db.VarChar(128)
+  unit             String    @default("件") @db.VarChar(16)
+  source           String    @default("manual") @db.VarChar(32)
+  enabled          Boolean   @default(true)
+  kingdeeUpdatedAt DateTime? @map("kingdee_updated_at") @db.DateTime(3)
+  createdBy        BigInt?   @map("created_by") @db.UnsignedBigInt
+  createdAt        DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([enabled, name])
+  @@map("product")
+}
+
+model Process {
+  id               BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  processCode      String   @map("process_code") @db.VarChar(32)
+  name             String   @db.VarChar(64)
+  workshopCode     String   @map("workshop_code") @db.VarChar(32)
+  defaultMachineId BigInt?  @map("default_machine_id") @db.UnsignedBigInt
+  standardCapacity Int      @default(120) @map("standard_capacity") @db.UnsignedInt
+  allProducts      Boolean  @default(false) @map("all_products")
+  enabled          Boolean  @default(true)
+  sortNo           Int      @default(0) @map("sort_no")
+  createdAt        DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@unique([workshopCode, processCode])
+  @@unique([workshopCode, name])
+  @@index([workshopCode, enabled, sortNo])
+  @@map("process")
+}
+
+model ProcessProduct {
+  processId BigInt @map("process_id") @db.UnsignedBigInt
+  productId BigInt @map("product_id") @db.UnsignedBigInt
+
+  @@id([processId, productId])
+  @@map("process_product")
+}
+
+model MachineLine {
+  id           BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  workshopCode String   @map("workshop_code") @db.VarChar(32)
+  code         String   @db.VarChar(32)
+  name         String   @db.VarChar(64)
+  lineType     String   @default("machine") @map("line_type") @db.VarChar(32)
+  enabled      Boolean  @default(true)
+  sortNo       Int      @default(0) @map("sort_no")
+  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@unique([workshopCode, code])
+  @@unique([workshopCode, name])
+  @@index([workshopCode, enabled])
+  @@map("machine_line")
+}
+
+model Warehouse {
+  id        BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  code      String   @unique @db.VarChar(32)
+  name      String   @unique @db.VarChar(64)
+  type      String   @db.VarChar(32)
+  isVirtual Boolean  @default(false) @map("is_virtual")
+  enabled   Boolean  @default(true)
+  note      String?  @db.VarChar(255)
+  sortNo    Int      @default(0) @map("sort_no")
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([enabled, sortNo])
+  @@map("warehouse")
+}
+
+model DefectCode {
+  id        BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  code      String   @unique @db.VarChar(32)
+  name      String   @unique @db.VarChar(64)
+  type      String   @default("general") @db.VarChar(32)
+  enabled   Boolean  @default(true)
+  sortNo    Int      @default(0) @map("sort_no")
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([enabled])
+  @@map("defect_code")
+}
+
+model ExceptionCode {
+  id        BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  code      String   @unique @db.VarChar(32)
+  name      String   @unique @db.VarChar(64)
+  enabled   Boolean  @default(true)
+  sortNo    Int      @default(0) @map("sort_no")
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@map("exception_code")
+}
+
+model SmallProcessRecent {
+  id              BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  workshopCode    String   @map("workshop_code") @db.VarChar(32)
+  bigProcessCode  String   @map("big_process_code") @db.VarChar(32)
+  displayName     String   @map("display_name") @db.VarChar(64)
+  normalizedName  String   @map("normalized_name") @db.VarChar(64)
+  useCount        Int      @default(0) @map("use_count") @db.UnsignedInt
+  lastUsedAt      DateTime @map("last_used_at") @db.DateTime(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@unique([workshopCode, bigProcessCode, normalizedName])
+  @@index([workshopCode, bigProcessCode, lastUsedAt])
+  @@map("small_process_recent")
+}
+
+// ========== 金蝶集成 ==========
+
+model KingdeeOrderCache {
+  id            BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  orderNo       String    @unique @map("order_no") @db.VarChar(32)
+  materialCode  String    @map("material_code") @db.VarChar(64)
+  materialName  String    @map("material_name") @db.VarChar(128)
+  workshopCode  String    @map("workshop_code") @db.VarChar(32)
+  plannedQty    Int       @map("planned_qty") @db.UnsignedInt
+  completedQty  Int       @default(0) @map("completed_qty") @db.UnsignedInt
+  remainingQty  Int       @map("remaining_qty") @db.UnsignedInt
+  orderStatus   String    @map("order_status") @db.VarChar(32)
+  dueDate       DateTime? @map("due_date") @db.Date
+  planStartAt   DateTime? @map("plan_start_at") @db.DateTime(3)
+  planFinishAt  DateTime? @map("plan_finish_at") @db.DateTime(3)
+  rawPayload    Json?     @map("raw_payload")
+  syncedAt      DateTime  @map("synced_at") @db.DateTime(3)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([orderStatus, dueDate])
+  @@index([materialCode, workshopCode])
+  @@map("kingdee_order_cache")
+}
+
+model KingdeeSyncRun {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  runNo        String    @map("run_no") @db.VarChar(32)
+  triggerType  String    @map("trigger_type") @db.VarChar(16)
+  resource     String    @db.VarChar(16)
+  status       String    @db.VarChar(16)
+  totalCount   Int       @default(0) @map("total_count") @db.UnsignedInt
+  successCount Int       @default(0) @map("success_count") @db.UnsignedInt
+  failedCount  Int       @default(0) @map("failed_count") @db.UnsignedInt
+  errorSummary String?   @map("error_summary") @db.VarChar(255)
+  errors       Json?
+  startedAt    DateTime  @map("started_at") @db.DateTime(3)
+  finishedAt   DateTime? @map("finished_at") @db.DateTime(3)
+  operatorId   BigInt?   @map("operator_id") @db.UnsignedBigInt
+  createdAt    DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+
+  @@index([createdAt])
+  @@index([status])
+  @@map("kingdee_sync_run")
+}
+
+// ========== 排产与任务 ==========
+
+model ProductionSchedule {
+  id            BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  scheduleNo    String    @unique @map("schedule_no") @db.VarChar(32)
+  productId     BigInt    @map("product_id") @db.UnsignedBigInt
+  materialCode  String    @map("material_code") @db.VarChar(64)
+  productName   String    @map("product_name") @db.VarChar(128)
+  spec          String?   @db.VarChar(128)
+  workshopCode  String    @map("workshop_code") @db.VarChar(32)
+  qty           Int       @db.UnsignedInt
+  dueDate       DateTime  @map("due_date") @db.Date
+  kingdeeOrderNo String?  @map("kingdee_order_no") @db.VarChar(32)
+  noOrderReason String?   @map("no_order_reason") @db.VarChar(255)
+  status        String    @default("draft") @db.VarChar(32)
+  remark        String?   @db.VarChar(255)
+  priority      Int       @default(0)
+  source        String    @default("manual") @db.VarChar(16)
+  createdBy     BigInt?   @map("created_by") @db.UnsignedBigInt
+  issuedBy      BigInt?   @map("issued_by") @db.UnsignedBigInt
+  issuedAt      DateTime? @map("issued_at") @db.DateTime(3)
+  receivedBy    BigInt?   @map("received_by") @db.UnsignedBigInt
+  receivedAt    DateTime? @map("received_at") @db.DateTime(3)
+  withdrawnBy   BigInt?   @map("withdrawn_by") @db.UnsignedBigInt
+  withdrawnAt   DateTime? @map("withdrawn_at") @db.DateTime(3)
+  withdrawReason String?  @map("withdraw_reason") @db.VarChar(255)
+  completedBy   BigInt?   @map("completed_by") @db.UnsignedBigInt
+  completedRole String?   @map("completed_role") @db.VarChar(32)
+  completeType  String?   @map("complete_type") @db.VarChar(16)
+  forceReason   String?   @map("force_reason") @db.VarChar(255)
+  completedAt   DateTime? @map("completed_at") @db.DateTime(3)
+  version       Int       @default(0) @db.UnsignedInt
+  createdAt     DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([workshopCode, status])
+  @@index([kingdeeOrderNo])
+  @@index([dueDate])
+  @@map("production_schedule")
+}
+
+model ScheduleLog {
+  id           BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  scheduleId   BigInt   @map("schedule_id") @db.UnsignedBigInt
+  action       String   @db.VarChar(32)
+  fromStatus   String?  @map("from_status") @db.VarChar(32)
+  toStatus     String?  @map("to_status") @db.VarChar(32)
+  operatorId   BigInt?  @map("operator_id") @db.UnsignedBigInt
+  operatorRole String?  @map("operator_role") @db.VarChar(32)
+  reason       String?  @db.VarChar(255)
+  detail       Json?
+  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  @@index([scheduleId, createdAt])
+  @@map("schedule_log")
+}
+
+model ProductionTask {
+  id             BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  taskNo         String    @unique @map("task_no") @db.VarChar(32)
+  scheduleId     BigInt    @map("schedule_id") @db.UnsignedBigInt
+  workshopCode   String    @map("workshop_code") @db.VarChar(32)
+  productId      BigInt    @map("product_id") @db.UnsignedBigInt
+  materialCode   String    @map("material_code") @db.VarChar(64)
+  productName    String    @map("product_name") @db.VarChar(128)
+  processId      BigInt    @map("process_id") @db.UnsignedBigInt
+  processCode    String    @map("process_code") @db.VarChar(32)
+  processName    String    @map("process_name") @db.VarChar(64)
+  smallProc      String?   @map("small_proc") @db.VarChar(128)
+  smallProcNorm  String?   @map("small_proc_norm") @db.VarChar(128)
+  assigneeId     BigInt    @map("assignee_id") @db.UnsignedBigInt
+  assigneeName   String    @map("assignee_name") @db.VarChar(64)
+  machineLineId  BigInt?   @map("machine_line_id") @db.UnsignedBigInt
+  machineCode    String?   @map("machine_code") @db.VarChar(32)
+  machineName    String?   @map("machine_name") @db.VarChar(64)
+  plannedQty     Int       @map("planned_qty") @db.UnsignedInt
+  reportedQty    Int       @default(0) @map("reported_qty") @db.UnsignedInt
+  defectQty      Int       @default(0) @map("defect_qty") @db.UnsignedInt
+  reworkQty      Int       @default(0) @map("rework_qty") @db.UnsignedInt
+  scrapQty       Int       @default(0) @map("scrap_qty") @db.UnsignedInt
+  status         String    @default("pending_receive") @db.VarChar(32)
+  isInsert       Boolean   @default(false) @map("is_insert")
+  assignedBy     BigInt?   @map("assigned_by") @db.UnsignedBigInt
+  assignedAt     DateTime? @map("assigned_at") @db.DateTime(3)
+  startedAt      DateTime? @map("started_at") @db.DateTime(3)
+  endedAt        DateTime? @map("ended_at") @db.DateTime(3)
+  completedAt    DateTime? @map("completed_at") @db.DateTime(3)
+  totalReportQty Int       @default(0) @map("total_report_qty") @db.UnsignedInt
+  oweQty         Int       @default(0) @map("owe_qty") @db.UnsignedInt
+  oweReason      String?   @map("owe_reason") @db.VarChar(255)
+  isOverProduced Boolean   @default(false) @map("is_over_produced")
+  photoFileId    BigInt?   @map("photo_file_id") @db.UnsignedBigInt
+  photoCount     Int?      @map("photo_count") @db.UnsignedInt
+  returnedReason String?   @map("returned_reason") @db.VarChar(255)
+  returnedBy     BigInt?   @map("returned_by") @db.UnsignedBigInt
+  returnedRole   String?   @map("returned_role") @db.VarChar(32)
+  returnedAt     DateTime? @map("returned_at") @db.DateTime(3)
+  remark         String?   @db.VarChar(255)
+  version        Int       @default(0) @db.UnsignedInt
+  createdAt      DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([scheduleId, status])
+  @@index([assigneeId, status])
+  @@index([scheduleId, processId, status])
+  @@index([scheduleId, processId, smallProcNorm])
+  @@map("production_task")
+}
+
+model TaskLog {
+  id           BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  taskId       BigInt   @map("task_id") @db.UnsignedBigInt
+  action       String   @db.VarChar(32)
+  operatorId   BigInt?  @map("operator_id") @db.UnsignedBigInt
+  operatorRole String?  @map("operator_role") @db.VarChar(32)
+  fromStatus   String?  @map("from_status") @db.VarChar(32)
+  toStatus     String?  @map("to_status") @db.VarChar(32)
+  qty          Int?     @db.UnsignedInt
+  reason       String?  @db.VarChar(255)
+  detail       Json?
+  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  @@index([taskId, createdAt])
+  @@map("task_log")
+}
+
+// ========== 出勤 ==========
+
+model AttendanceShift {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  userId       BigInt    @map("user_id") @db.UnsignedBigInt
+  bizDate      DateTime  @map("biz_date") @db.Date
+  workshopCode String    @map("workshop_code") @db.VarChar(32)
+  status       String    @default("working") @db.VarChar(16)
+  clockInAt    DateTime? @map("clock_in_at") @db.DateTime(3)
+  clockOutAt   DateTime? @map("clock_out_at") @db.DateTime(3)
+  workSeconds  Int       @default(0) @map("work_seconds") @db.UnsignedInt
+  restSeconds  Int       @default(0) @map("rest_seconds") @db.UnsignedInt
+  createdAt    DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@unique([userId, bizDate])
+  @@index([bizDate, workshopCode])
+  @@map("attendance_shift")
+}
+
+model AttendanceSegment {
+  id        BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  shiftId   BigInt    @map("shift_id") @db.UnsignedBigInt
+  type      String    @db.VarChar(8)
+  startAt   DateTime  @map("start_at") @db.DateTime(3)
+  endAt     DateTime? @map("end_at") @db.DateTime(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+
+  @@index([shiftId, startAt])
+  @@map("attendance_segment")
+}
+
+// ========== 报工与次品 ==========
+
+model WorkReport {
+  id              BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  reportNo        String    @unique @map("report_no") @db.VarChar(32)
+  taskId          BigInt    @map("task_id") @db.UnsignedBigInt
+  scheduleId      BigInt    @map("schedule_id") @db.UnsignedBigInt
+  workshopCode    String    @map("workshop_code") @db.VarChar(32)
+  ownerUserId     BigInt    @map("owner_user_id") @db.UnsignedBigInt
+  ownerRole       String    @map("owner_role") @db.VarChar(32)
+  reportDate      DateTime  @map("report_date") @db.Date
+  totalQty        Int       @default(0) @map("total_qty") @db.UnsignedInt
+  defectQty       Int       @default(0) @map("defect_qty") @db.UnsignedInt
+  returnedHoldQty Int       @default(0) @map("returned_hold_qty") @db.UnsignedInt
+  qualifiedQty    Int       @default(0) @map("qualified_qty") @db.UnsignedInt
+  hourlyTotalQty  Int       @default(0) @map("hourly_total_qty") @db.UnsignedInt
+  workHours       Decimal   @default(0) @map("work_hours") @db.Decimal(8, 2)
+  status          String    @default("draft") @db.VarChar(32)
+  source          String    @default("normal") @db.VarChar(16)
+  photoFileId     BigInt?   @map("photo_file_id") @db.UnsignedBigInt
+  photoCount      Int?      @map("photo_count") @db.UnsignedInt
+  leaderConfirmBy BigInt?   @map("leader_confirm_by") @db.UnsignedBigInt
+  leaderConfirmAt DateTime? @map("leader_confirm_at") @db.DateTime(3)
+  reviewedBy      BigInt?   @map("reviewed_by") @db.UnsignedBigInt
+  reviewedAt      DateTime? @map("reviewed_at") @db.DateTime(3)
+  returnedReason  String?   @map("returned_reason") @db.VarChar(255)
+  returnedBy      BigInt?   @map("returned_by") @db.UnsignedBigInt
+  returnedRole    String?   @map("returned_role") @db.VarChar(32)
+  returnedAt      DateTime? @map("returned_at") @db.DateTime(3)
+  submittedAt     DateTime? @map("submitted_at") @db.DateTime(3)
+  version         Int       @default(0) @db.UnsignedInt
+  createdAt       DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([taskId, status])
+  @@index([reportDate, workshopCode, status])
+  @@index([ownerUserId, reportDate])
+  @@index([status, submittedAt])
+  @@map("work_report")
+}
+
+model WorkReportHourly {
+  id         BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  reportId   BigInt   @map("report_id") @db.UnsignedBigInt
+  taskId     BigInt   @map("task_id") @db.UnsignedBigInt
+  reportDate DateTime @map("report_date") @db.Date
+  hourSlot   Int      @map("hour_slot") @db.TinyInt
+  qty        Int      @db.UnsignedInt
+  createdBy  BigInt?  @map("created_by") @db.UnsignedBigInt
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@unique([reportId, reportDate, hourSlot])
+  @@index([taskId, reportDate])
+  @@map("work_report_hourly")
+}
+
+model WorkReportDefectLine {
+  id             BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  reportId       BigInt   @map("report_id") @db.UnsignedBigInt
+  hourlyId       BigInt?  @map("hourly_id") @db.UnsignedBigInt
+  taskId         BigInt   @map("task_id") @db.UnsignedBigInt
+  reportDate     DateTime @map("report_date") @db.Date
+  hourSlot       Int      @map("hour_slot") @db.TinyInt
+  defectCodeId   BigInt   @map("defect_code_id") @db.UnsignedBigInt
+  defectCodeName String   @map("defect_code_name") @db.VarChar(64)
+  qty            Int      @db.UnsignedInt
+  remark         String?  @db.VarChar(255)
+  defectReportId BigInt?  @map("defect_report_id") @db.UnsignedBigInt
+  createdAt      DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([reportId, hourSlot])
+  @@index([taskId, reportDate])
+  @@index([defectReportId])
+  @@map("work_report_defect_line")
+}
+
+model WorkReportEditLog {
+  id           BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  reportId     BigInt   @map("report_id") @db.UnsignedBigInt
+  taskId       BigInt   @map("task_id") @db.UnsignedBigInt
+  source       String   @db.VarChar(32)
+  oldTotalQty  Int?     @map("old_total_qty") @db.UnsignedInt
+  newTotalQty  Int?     @map("new_total_qty") @db.UnsignedInt
+  reason       String?  @db.VarChar(255)
+  operatorId   BigInt?  @map("operator_id") @db.UnsignedBigInt
+  operatorRole String?  @map("operator_role") @db.VarChar(32)
+  operatorName String?  @map("operator_name") @db.VarChar(64)
+  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  @@index([reportId, createdAt])
+  @@index([taskId, createdAt])
+  @@map("work_report_edit_log")
+}
+
+model WorkReportReturnLog {
+  id           BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  reportId     BigInt   @map("report_id") @db.UnsignedBigInt
+  taskId       BigInt   @map("task_id") @db.UnsignedBigInt
+  role         String   @db.VarChar(16)
+  operatorId   BigInt?  @map("operator_id") @db.UnsignedBigInt
+  operatorName String?  @map("operator_name") @db.VarChar(64)
+  reason       String   @db.VarChar(255)
+  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  @@index([reportId, createdAt])
+  @@map("work_report_return_log")
+}
+
+model DefectReport {
+  id               BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  defectNo         String    @unique @map("defect_no") @db.VarChar(32)
+  taskId           BigInt    @map("task_id") @db.UnsignedBigInt
+  scheduleId       BigInt    @map("schedule_id") @db.UnsignedBigInt
+  workshopCode     String    @map("workshop_code") @db.VarChar(32)
+  reportId         BigInt?   @map("report_id") @db.UnsignedBigInt
+  ownerUserId      BigInt    @map("owner_user_id") @db.UnsignedBigInt
+  defectCodeId     BigInt    @map("defect_code_id") @db.UnsignedBigInt
+  defectCodeName   String    @map("defect_code_name") @db.VarChar(64)
+  qty              Int       @db.UnsignedInt
+  status           String    @default("pending_receive") @db.VarChar(32)
+  receivedQty      Int?      @map("received_qty") @db.UnsignedInt
+  receiveDiffReason String?  @map("receive_diff_reason") @db.VarChar(255)
+  receivedBy       BigInt?   @map("received_by") @db.UnsignedBigInt
+  receivedAt       DateTime? @map("received_at") @db.DateTime(3)
+  judgeResult      String?   @map("judge_result") @db.VarChar(16)
+  disposition      String?   @db.VarChar(64)
+  judgeNote        String?   @map("judge_note") @db.VarChar(255)
+  judgedBy         BigInt?   @map("judged_by") @db.UnsignedBigInt
+  judgedAt         DateTime? @map("judged_at") @db.DateTime(3)
+  returnReason     String?   @map("return_reason") @db.VarChar(255)
+  returnedBy       BigInt?   @map("returned_by") @db.UnsignedBigInt
+  returnedAt       DateTime? @map("returned_at") @db.DateTime(3)
+  source           String    @default("hourly") @db.VarChar(16)
+  version          Int       @default(0) @db.UnsignedInt
+  createdAt        DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([taskId, status])
+  @@index([workshopCode, status])
+  @@index([status, createdAt])
+  @@map("defect_report")
+}
+
+model FirstArticleInspection {
+  id             BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  inspectionNo   String    @unique @map("inspection_no") @db.VarChar(32)
+  taskId         BigInt    @map("task_id") @db.UnsignedBigInt
+  scheduleId     BigInt    @map("schedule_id") @db.UnsignedBigInt
+  workshopCode   String    @map("workshop_code") @db.VarChar(32)
+  batchNo        String    @map("batch_no") @db.VarChar(64)
+  inspectionType String    @map("inspection_type") @db.VarChar(16)
+  sampleQty      Int       @map("sample_qty") @db.UnsignedInt
+  result         String    @db.VarChar(16)
+  defectDesc     String?   @map("defect_desc") @db.VarChar(255)
+  action         String?   @db.VarChar(32)
+  status         String    @db.VarChar(16)
+  recheckCount   Int       @default(0) @map("recheck_count") @db.UnsignedInt
+  inspectedBy    BigInt    @map("inspected_by") @db.UnsignedBigInt
+  inspectedAt    DateTime  @map("inspected_at") @db.DateTime(3)
+  checkedBy      BigInt?   @map("checked_by") @db.UnsignedBigInt
+  checkedAt      DateTime? @map("checked_at") @db.DateTime(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+
+  @@index([taskId, inspectionType])
+  @@index([workshopCode, inspectedAt])
+  @@map("first_article_inspection")
+}
+
+// ========== 物料物流与 WMS ==========
+
+model MaterialLogistics {
+  id                BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  logNo             String    @unique @map("log_no") @db.VarChar(32)
+  taskId            BigInt?   @map("task_id") @db.UnsignedBigInt
+  scheduleId        BigInt?   @map("schedule_id") @db.UnsignedBigInt
+  workshopCode      String    @map("workshop_code") @db.VarChar(32)
+  productId         BigInt?   @map("product_id") @db.UnsignedBigInt
+  productName       String?   @map("product_name") @db.VarChar(128)
+  direction         String    @db.VarChar(32)
+  logTypeName       String    @map("log_type_name") @db.VarChar(64)
+  fromWarehouseCode String?   @map("from_warehouse_code") @db.VarChar(32)
+  fromWarehouseName String?   @map("from_warehouse_name") @db.VarChar(64)
+  toWarehouseCode   String?   @map("to_warehouse_code") @db.VarChar(32)
+  toWarehouseName   String?   @map("to_warehouse_name") @db.VarChar(64)
+  qty               Int       @db.UnsignedInt
+  status            String    @default("pending_confirm") @db.VarChar(32)
+  submitterId       BigInt    @map("submitter_id") @db.UnsignedBigInt
+  submittedAt       DateTime  @map("submitted_at") @db.DateTime(3)
+  confirmedBy       BigInt?   @map("confirmed_by") @db.UnsignedBigInt
+  confirmedAt       DateTime? @map("confirmed_at") @db.DateTime(3)
+  rejectedBy        BigInt?   @map("rejected_by") @db.UnsignedBigInt
+  rejectedAt        DateTime? @map("rejected_at") @db.DateTime(3)
+  rejectReason      String?   @map("reject_reason") @db.VarChar(255)
+  withdrawnBy       BigInt?   @map("withdrawn_by") @db.UnsignedBigInt
+  withdrawnAt       DateTime? @map("withdrawn_at") @db.DateTime(3)
+  voidedBy          BigInt?   @map("voided_by") @db.UnsignedBigInt
+  voidedAt          DateTime? @map("voided_at") @db.DateTime(3)
+  voidReason        String?   @map("void_reason") @db.VarChar(255)
+  resubmitFromId    BigInt?   @map("resubmit_from_id") @db.UnsignedBigInt
+  wmsBatchId        BigInt?   @map("wms_batch_id") @db.UnsignedBigInt
+  wmsStatus         String    @default("pending_generate") @map("wms_status") @db.VarChar(16)
+  version           Int       @default(0) @db.UnsignedInt
+  createdAt         DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([taskId, status])
+  @@index([scheduleId])
+  @@index([status, submittedAt])
+  @@index([wmsBatchId, wmsStatus])
+  @@index([fromWarehouseCode])
+  @@index([toWarehouseCode])
+  @@map("material_logistics")
+}
+
+model WmsEntryBatch {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  batchNo      String    @unique @map("batch_no") @db.VarChar(32)
+  status       String    @default("pending_entry") @db.VarChar(16)
+  isCurrent    Boolean   @default(true) @map("is_current")
+  totalRows    Int       @default(0) @map("total_rows") @db.UnsignedInt
+  enteredRows  Int       @default(0) @map("entered_rows") @db.UnsignedInt
+  diffRows     Int       @default(0) @map("diff_rows") @db.UnsignedInt
+  generatedBy  BigInt?   @map("generated_by") @db.UnsignedBigInt
+  generatedAt  DateTime? @map("generated_at") @db.DateTime(3)
+  exportState  String    @default("not_exported") @map("export_state") @db.VarChar(16)
+  exportedAt   DateTime? @map("exported_at") @db.DateTime(3)
+  note         String?   @db.VarChar(255)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([isCurrent])
+  @@index([status])
+  @@map("wms_entry_batch")
+}
+
+model WmsEntryLine {
+  id                BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  batchId           BigInt    @map("batch_id") @db.UnsignedBigInt
+  logisticsId       BigInt    @map("logistics_id") @db.UnsignedBigInt
+  logNo             String    @map("log_no") @db.VarChar(32)
+  bizDate           DateTime  @map("biz_date") @db.Date
+  workshopCode      String    @map("workshop_code") @db.VarChar(32)
+  direction         String    @db.VarChar(32)
+  fromWarehouseName String?   @map("from_warehouse_name") @db.VarChar(64)
+  toWarehouseName   String?   @map("to_warehouse_name") @db.VarChar(64)
+  productCode       String    @map("product_code") @db.VarChar(64)
+  productName       String    @map("product_name") @db.VarChar(128)
+  qty               Int       @db.UnsignedInt
+  status            String    @default("pending_entry") @db.VarChar(16)
+  differenceNote    String?   @map("difference_note") @db.VarChar(255)
+  enteredBy         BigInt?   @map("entered_by") @db.UnsignedBigInt
+  enteredAt         DateTime? @map("entered_at") @db.DateTime(3)
+  voidedBy          BigInt?   @map("voided_by") @db.UnsignedBigInt
+  voidedAt          DateTime? @map("voided_at") @db.DateTime(3)
+  voidReason        String?   @map("void_reason") @db.VarChar(255)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@unique([batchId, logisticsId])
+  @@index([batchId, status])
+  @@index([logisticsId])
+  @@map("wms_entry_line")
+}
+
+model WmsExportRecord {
+  id          BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  batchId     BigInt   @map("batch_id") @db.UnsignedBigInt
+  exportType  String   @map("export_type") @db.VarChar(16)
+  fileName    String   @map("file_name") @db.VarChar(255)
+  sheetCount  Int      @map("sheet_count") @db.UnsignedInt
+  rowCount    Int      @map("row_count") @db.UnsignedInt
+  filterJson  Json?    @map("filter_json")
+  exportedBy  BigInt?  @map("exported_by") @db.UnsignedBigInt
+  exportedAt  DateTime @map("exported_at") @db.DateTime(3)
+  isCurrent   Boolean  @default(true) @map("is_current")
+
+  @@index([batchId, exportedAt])
+  @@index([exportType, exportedAt])
+  @@map("wms_export_record")
+}
+
+// ========== 退货返工与异常 ==========
+
+model ReturnOrder {
+  id                  BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  returnNo            String    @unique @map("return_no") @db.VarChar(32)
+  originalTaskId      BigInt    @map("original_task_id") @db.UnsignedBigInt
+  originalScheduleId  BigInt?   @map("original_schedule_id") @db.UnsignedBigInt
+  workshopCode        String    @map("workshop_code") @db.VarChar(32)
+  productId           BigInt?   @map("product_id") @db.UnsignedBigInt
+  productName         String    @map("product_name") @db.VarChar(128)
+  qty                 Int       @db.UnsignedInt
+  reason              String    @db.VarChar(255)
+  defectCodeId        BigInt?   @map("defect_code_id") @db.UnsignedBigInt
+  status              String    @default("pending_confirm") @db.VarChar(16)
+  originalLogisticsId BigInt?   @map("original_logistics_id") @db.UnsignedBigInt
+  wmsOfflineRequired  Boolean   @default(false) @map("wms_offline_required")
+  wmsOfflineResult    String?   @map("wms_offline_result") @db.VarChar(255)
+  wmsOfflineNote      String?   @map("wms_offline_note") @db.VarChar(255)
+  confirmedBy         BigInt?   @map("confirmed_by") @db.UnsignedBigInt
+  confirmedAt         DateTime? @map("confirmed_at") @db.DateTime(3)
+  createdBy           BigInt?   @map("created_by") @db.UnsignedBigInt
+  createdAt           DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([originalTaskId])
+  @@index([workshopCode, status])
+  @@map("return_order")
+}
+
+model ReworkTask {
+  id            BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  reworkNo      String    @unique @map("rework_no") @db.VarChar(32)
+  returnOrderId BigInt    @map("return_order_id") @db.UnsignedBigInt
+  workshopCode  String    @map("workshop_code") @db.VarChar(32)
+  productId     BigInt?   @map("product_id") @db.UnsignedBigInt
+  productName   String    @map("product_name") @db.VarChar(128)
+  qty           Int       @db.UnsignedInt
+  assigneeId    BigInt?   @map("assignee_id") @db.UnsignedBigInt
+  assigneeName  String?   @map("assignee_name") @db.VarChar(64)
+  status        String    @default("pending_receive") @db.VarChar(16)
+  createdBy     BigInt?   @map("created_by") @db.UnsignedBigInt
+  assignedAt    DateTime? @map("assigned_at") @db.DateTime(3)
+  startedAt     DateTime? @map("started_at") @db.DateTime(3)
+  completedAt   DateTime? @map("completed_at") @db.DateTime(3)
+  remark        String?   @db.VarChar(255)
+  version       Int       @default(0) @db.UnsignedInt
+  createdAt     DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([returnOrderId])
+  @@index([assigneeId, status])
+  @@map("rework_task")
+}
+
+model ExceptionRecord {
+  id                BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  exceptionNo       String    @unique @map("exception_no") @db.VarChar(32)
+  scheduleId        BigInt?   @map("schedule_id") @db.UnsignedBigInt
+  taskId            BigInt?   @map("task_id") @db.UnsignedBigInt
+  workshopCode      String    @map("workshop_code") @db.VarChar(32)
+  type              String    @db.VarChar(32)
+  exceptionCodeId   BigInt?   @map("exception_code_id") @db.UnsignedBigInt
+  exceptionCodeName String?   @map("exception_code_name") @db.VarChar(64)
+  occurredAt        DateTime  @map("occurred_at") @db.DateTime(3)
+  durationMinutes   Int       @default(0) @map("duration_minutes") @db.UnsignedInt
+  responsibleProcess String?  @map("responsible_process") @db.VarChar(64)
+  affectedQty       Int?      @map("affected_qty") @db.UnsignedInt
+  remark            String?   @db.VarChar(255)
+  status            String    @default("open") @db.VarChar(16)
+  markedBy          BigInt?   @map("marked_by") @db.UnsignedBigInt
+  markedAt          DateTime? @map("marked_at") @db.DateTime(3)
+  closedBy          BigInt?   @map("closed_by") @db.UnsignedBigInt
+  closedAt          DateTime? @map("closed_at") @db.DateTime(3)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([workshopCode, status, occurredAt])
+  @@index([scheduleId])
+  @@index([taskId])
+  @@map("exception_record")
+}
+
+// ========== 审计、变更与通用 ==========
+
+model OperationLog {
+  id           BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  requestId    String?  @map("request_id") @db.VarChar(64)
+  userId       BigInt?  @map("user_id") @db.UnsignedBigInt
+  userName     String?  @map("user_name") @db.VarChar(64)
+  roleCode     String?  @map("role_code") @db.VarChar(32)
+  workshopCode String?  @map("workshop_code") @db.VarChar(32)
+  module       String   @db.VarChar(32)
+  action       String   @db.VarChar(32)
+  entityType   String?  @map("entity_type") @db.VarChar(32)
+  entityId     BigInt?  @map("entity_id") @db.UnsignedBigInt
+  entityNo     String?  @map("entity_no") @db.VarChar(32)
+  summary      String?  @db.VarChar(255)
+  detail       Json?
+  ip           String?  @db.VarChar(64)
+  userAgent    String?  @map("user_agent") @db.VarChar(255)
+  result       String   @default("success") @db.VarChar(16)
+  errorMessage String?  @map("error_message") @db.VarChar(255)
+  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  @@index([entityType, entityId])
+  @@index([userId, createdAt])
+  @@index([module, action, createdAt])
+  @@index([requestId])
+  @@map("operation_log")
+}
+
+model MasterChangeLog {
+  id           BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  entityType   String   @map("entity_type") @db.VarChar(32)
+  entityId     BigInt?  @map("entity_id") @db.UnsignedBigInt
+  entityNo     String   @map("entity_no") @db.VarChar(32)
+  entityName   String?  @map("entity_name") @db.VarChar(128)
+  workshopCode String?  @map("workshop_code") @db.VarChar(32)
+  action       String   @db.VarChar(16)
+  changes      Json?
+  summary      String?  @db.VarChar(255)
+  operatorId   BigInt?  @map("operator_id") @db.UnsignedBigInt
+  operatorName String?  @map("operator_name") @db.VarChar(64)
+  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  @@index([entityType, createdAt])
+  @@index([entityNo])
+  @@index([operatorId, createdAt])
+  @@map("master_change_log")
+}
+
+model IdempotencyRecord {
+  id             BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  userId         BigInt   @map("user_id") @db.UnsignedBigInt
+  routeKey       String   @map("route_key") @db.VarChar(128)
+  idempotencyKey String   @map("idempotency_key") @db.VarChar(64)
+  requestHash    String   @map("request_hash") @db.VarChar(64)
+  responseStatus Int?     @map("response_status")
+  responseBody   Json?    @map("response_body")
+  expiresAt      DateTime @map("expires_at") @db.DateTime(3)
+  createdAt      DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  @@unique([userId, routeKey, idempotencyKey])
+  @@index([expiresAt])
+  @@map("idempotency_record")
+}
+
+model ExportLog {
+  id           BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  exportType   String   @map("export_type") @db.VarChar(32)
+  fileName     String   @map("file_name") @db.VarChar(255)
+  sheetCount   Int      @map("sheet_count") @db.UnsignedInt
+  rowCount     Int      @map("row_count") @db.UnsignedInt
+  filterJson   Json?    @map("filter_json")
+  operatorId   BigInt?  @map("operator_id") @db.UnsignedBigInt
+  operatorName String?  @map("operator_name") @db.VarChar(64)
+  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  @@index([exportType, createdAt])
+  @@index([operatorId])
+  @@map("export_log")
+}

@@ -519,6 +519,12 @@ test('hub-adapter 三个必实接口 + 身份链路三件 + 每日全量端到�
     });
     assert.equal(deniedRole.status, 403);
 
+    // 覆盖式映射：本地手动改角色后再次登录，必须按最新 profile 重新推导，旧本地角色无残留
+    const reloginGrant = await login(mock.issueTicket('ou_grant').token);
+    assert.equal(reloginGrant.status, 200);
+    assert.equal(reloginGrant.json.identity.roleCode, 'manager', '重登应按 profile 覆盖上一次本地手动角色（warehouse → manager）');
+    assert.deepEqual(reloginGrant.json.identity.roles, ['主管']);
+
     // ---------- 7) 已勾源代理调用（经 Hub） ----------
     const proxy = await request('/api/hub/proxy/kingdee/orders?since=0', { headers: { cookie: devCookie } });
     assert.equal(proxy.status, 200);

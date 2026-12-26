@@ -5,6 +5,8 @@ coverage/
 *.log
 *.pid
 *.tsbuildinfo
+/logs/
+/backups/
 .env
 .env.local
 .DS_Store

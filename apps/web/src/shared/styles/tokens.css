@@ -1,0 +1,47 @@
+:root {
+  --mes-blue: #1f5fd6;
+  --mes-blue-dark: #164aa8;
+  --mes-blue-soft: #eaf1ff;
+  --mes-bg: #f4f6fb;
+  --mes-surface: #ffffff;
+  --mes-text: #1c2434;
+  --mes-text-secondary: #5c6b82;
+  --mes-border: #dfe5f0;
+  --mes-danger: #d93025;
+  --mes-success: #1e8e3e;
+  --mes-warning: #b26a00;
+  --mes-radius: 10px;
+  --mes-touch: 44px;
+  --mes-font: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, -apple-system, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+}
+
+body {
+  font-family: var(--mes-font);
+  color: var(--mes-text);
+  background: var(--mes-bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+a {
+  color: var(--mes-blue);
+  text-decoration: none;
+}

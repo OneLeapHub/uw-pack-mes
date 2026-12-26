@@ -3,10 +3,17 @@
 .gitignore
 node_modules
 dist
+**/dist
 .env
 .env.*
+**/.env
+**/.env.*
 data
 apps/hub-adapter/data
+apps/api/storage
+apps/api/test
+backups
+logs
 test-results
 *.log
 *.tsbuildinfo

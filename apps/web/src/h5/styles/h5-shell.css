@@ -1,0 +1,256 @@
+/* 员工 H5 应用壳：手机全屏（无桌面手机框），内层继续沿用 v05_h5.css 的 .worker-h5 蓝色主题 */
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+body {
+  background: #edf3fc;
+}
+.worker-h5.app-shell {
+  display: block;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  padding: 0;
+  margin: 0;
+}
+.worker-h5.app-shell .h5 {
+  width: 100%;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: #edf3fc;
+}
+.worker-h5.app-shell .h5-in {
+  border-radius: 0;
+  height: 100%;
+  background: #edf3fc;
+}
+@media (max-width: 520px) {
+  .worker-h5.app-shell .h5 {
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    border-radius: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+  .worker-h5.app-shell .h5-in {
+    border-radius: 0;
+  }
+}
+
+/* 仓储 H5 应用壳：手机全屏，保留原型 teal 色系 */
+.warehouse-h5.app-shell {
+  display: block;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  padding: 0;
+  margin: 0;
+}
+.warehouse-h5.app-shell .h5 {
+  width: 100%;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: #f1f5f5;
+}
+.warehouse-h5.app-shell .h5-in {
+  border-radius: 0;
+  height: 100%;
+  background: #f1f5f5;
+}
+@media (max-width: 520px) {
+  .warehouse-h5.app-shell .h5 {
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    border-radius: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+  .warehouse-h5.app-shell .h5-in {
+    border-radius: 0;
+  }
+}
+
+/* 品质 H5 应用壳：手机全屏，保留原型 teal 色系 */
+.quality-h5.app-shell {
+  display: block;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  padding: 0;
+  margin: 0;
+}
+.quality-h5.app-shell .h5 {
+  width: 100%;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: #f1f5f5;
+}
+.quality-h5.app-shell .h5-in {
+  border-radius: 0;
+  height: 100%;
+  background: #f1f5f5;
+}
+@media (max-width: 520px) {
+  .quality-h5.app-shell .h5 {
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    border-radius: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+  .quality-h5.app-shell .h5-in {
+    border-radius: 0;
+  }
+}
+
+/* 轻提示 */
+.w-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 56px;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 48px);
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: #0f1e36;
+  color: #fff;
+  font-size: 13.5px;
+  line-height: 1.45;
+  z-index: 260;
+  box-shadow: 0 10px 30px rgba(10, 30, 65, 0.3);
+}
+
+/* 二次确认框 */
+.w-confirm-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 240;
+  background: rgba(8, 16, 30, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.w-confirm {
+  width: 100%;
+  max-width: 330px;
+  background: #fff;
+  border: 1px solid #d7e4f7;
+  border-radius: 18px;
+  padding: 18px 16px 14px;
+  box-shadow: 0 24px 60px rgba(10, 30, 65, 0.28);
+}
+.w-confirm h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  color: #10233b;
+}
+.w-confirm p {
+  margin: 0 0 14px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: #4c6684;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.w-confirm .w-confirm-acts {
+  display: flex;
+  gap: 9px;
+}
+.w-confirm .w-confirm-acts .w-btn {
+  flex: 1;
+  min-height: 42px;
+}
+
+/* 返工入口（复用物流入口视觉） */
+.w-rework-entry {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 10px 13px;
+  border: 1px solid #d9e6f8;
+  border-radius: 16px;
+  background: #fff;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.05);
+  font-family: inherit;
+}
+.w-rework-entry .w-log-apply-ico {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #4f8ff7, #2563eb);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.w-rework-entry .w-log-apply-ico svg {
+  width: 17px;
+  height: 17px;
+}
+.w-rework-entry .w-log-apply-text strong {
+  font-size: 14px;
+  font-weight: 720;
+  color: #10233b;
+}
+.w-rework-entry .w-log-apply-text small {
+  font-size: 11.5px;
+  color: #647b98;
+}
+.w-rework-entry .w-remind-badge {
+  margin-left: auto;
+}
+
+/* 加载/错误态 */
+.w-state-box {
+  padding: 40px 16px;
+  text-align: center;
+  color: #647b98;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.w-state-box .w-btn {
+  margin-top: 12px;
+  max-width: 180px;
+  margin-left: auto;
+  margin-right: auto;
+}
+.w-muted {
+  color: #6b82a0;
+}
+
+/* v05_h5.css 的字段错误默认 display:none，原型用 .on 显示；补上 .on 规则 */
+.worker-h5 .w-field-error.on {
+  display: block;
+}
+.worker-h5 .w-switch-name {
+  font-size: 14px;
+  font-weight: 700;
+}
+.worker-h5 .w-form-error.on {
+  display: block;
+}

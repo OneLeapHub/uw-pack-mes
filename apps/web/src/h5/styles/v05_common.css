@@ -1,0 +1,101 @@
+/* ================= v0.5 共性基座 CSS（最后注入，跨角色统一规则） ================= */
+/* 1) 减少动态效果偏好：全局关闭动画/过渡，避免前庭敏感与低端机卡顿 */
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;scroll-behavior:auto !important}
+}
+/* 2) 数字等宽：KPI、时钟、计数、金额类数字跳动不抖动 */
+.num,.clk,#clk,.w-att-hours strong,.w-progress b,.mgr-kpi b,.mgr-kpi strong,.mgr-count b,.st-kpi b,.st-kpi strong,.ad-kpi b,.ad-kpi strong,.l-att-stat strong,.l-nav-badge,.mgr-h5-tab i,
+table td,table th{font-variant-numeric:tabular-nums}
+/* 3) iOS/H5 基础：去掉点击高亮、防字体自动放大、滚动惯性 */
+.h5 button,.h5 a,.h5 [onclick],.h5-nav button,.h5-nav a{-webkit-tap-highlight-color:transparent}
+.h5,.h5 input,.h5 select,.h5 textarea{-webkit-text-size-adjust:100%}
+.h5 .w-body{-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+/* 4) 内部滚动容器防滚动穿透（弹层/抽屉/模态内容区） */
+.w-sheet,.mgr-modal-body,.mgr-h5-body,.st-modal,.st-modal-body,.ad-modal,.ad-modal-body{overscroll-behavior:contain}
+/* 5) 底部导航适配 iPhone 手势条安全区（桌面 env 为 0，不改变现有间距） */
+.h5-nav{padding-bottom:calc(7px + env(safe-area-inset-bottom, 0px)) !important}
+.h5-nav.two{padding-bottom:calc(7px + env(safe-area-inset-bottom, 0px)) !important}
+/* 6) 真机窄屏（≤520px）toast 上移到底部导航之上，避免被导航遮挡 */
+@media (max-width: 520px){
+  #toast{bottom:calc(86px + env(safe-area-inset-bottom, 0px))}
+  .h5 .w-body{padding-bottom:calc(10px + env(safe-area-inset-bottom, 0px))}
+  /* 手机宽度：压缩原型演示壳，隐藏开发说明栏，优先露出业务界面 */
+  .appbar{padding:6px 10px 5px;gap:5px 8px;align-items:center}
+  .brand{gap:6px;margin-top:0;flex:none}
+  .logo{width:24px;height:24px;border-radius:7px;font-size:12px}
+  .bt{font-size:12.5px;line-height:1.1}
+  .bs{display:none}
+  .clockbox{gap:4px;margin-left:auto}
+  .clockbox .clk{font-size:14px}
+  .clockbox .ghost{padding:4px 7px;font-size:11px;border-radius:7px}
+  .roles{order:3;width:100%;margin-left:0;overflow-x:auto;flex-wrap:nowrap;padding:2px;gap:2px;border-radius:9px;scrollbar-width:none}
+  .roles::-webkit-scrollbar{display:none}
+  .role{flex:none;flex-direction:row;align-items:center;gap:3px;padding:4px 8px;font-size:12px;border-radius:7px}
+  .role small{display:none}
+  .idbar{flex-wrap:nowrap;overflow-x:auto;padding:4px 10px;gap:5px;font-size:12px;white-space:nowrap;scrollbar-width:none}
+  .idbar::-webkit-scrollbar{display:none}
+  .idbar > span[style]{display:none}
+  .idbar .idl{flex:none}
+  .idbar .idbtn{flex:none;padding:3px 9px;font-size:12px}
+  .wrap{padding:6px 10px 4px}
+  .h5-stage{gap:10px}
+  .h5-stage > .w-aside{display:none !important}
+}
+/* 12) 全局确认框可选退回原因输入 */
+.modal-card .m-reason{margin:2px 0 15px}
+.modal-card .m-reason[hidden]{display:none}
+.modal-card .m-reason label{display:block;font-size:13px;font-weight:650;color:#334155;margin-bottom:6px}
+.modal-card .m-reason textarea{width:100%;min-height:76px;padding:8px 10px;border:1px solid #d3dce8;border-radius:10px;background:#fbfdff;color:#10233b;font:inherit;font-size:14px;line-height:1.5;resize:vertical;outline:none}
+.modal-card .m-reason textarea:focus{border-color:#3f86f5;box-shadow:0 0 0 3px rgba(59,130,246,.14);background:#fff}
+.modal-card .m-reason-err{margin-top:4px;font-size:12.5px;font-weight:600;color:#b42323}
+.modal-card .m-reason-err:empty{display:none}
+/* 7) 统一键盘焦点可见样式：输入控件沿主色聚焦，非按钮可交互元素也给可见轮廓 */
+input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent) !important;outline-offset:2px}
+[role="button"]:focus-visible,[tabindex="0"]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* 8) 长文本/连续字符防溢出（姓名、单号、原因、说明等） */
+.w-sheet-title,.w-card-head,.mgr-card-head,.st-card-head,.ad-modal h3{overflow-wrap:anywhere}
+/* 9) 搜索框清除按钮触及区域与占位符可读性 */
+input::placeholder,textarea::placeholder{color:#8b9894;opacity:1}
+button:disabled{cursor:not-allowed}
+/* 10) 统计员改数申请模态框：改数下限提示（含退回暂扣 + 已完工交接占用） */
+.st-change-floor{margin:6px 2px 0;font-size:12px;color:#5d6b61;line-height:1.5}
+.st-change-floor b{color:var(--ink);font-weight:700}
+.st-change-floor.danger,.st-change-floor.danger b{color:var(--red)}
+.st-change-floor.danger{font-weight:650}
+.st-change-floor-warn{color:var(--red);font-weight:650}
+/* 11) 员工/班组长统一蓝色主题：页面外壳主色、Toast 与全局二次确认弹窗（含确认/取消按钮） */
+body.hb-blue{
+  --paper:#f1f4f9; --surface:#fff; --surface-2:#f6f9fe;
+  --ink:#101b2d; --muted:#64748b; --line:#d9e2f0; --line-strong:#c3d3ea;
+  --accent:#2563eb; --accent-dark:#1d4ed8; --accent-soft:#eaf2ff;
+  --blue:#2563eb; --blue-soft:#e9f2ff;
+}
+body.hb-blue .appbar{background:rgba(255,255,255,.96);border-bottom-color:#dbe6f6}
+body.hb-blue .appbar::before{background:linear-gradient(90deg,#2563eb,#60a5fa 45%,#93c5fd)}
+body.hb-blue .logo{background:linear-gradient(135deg,#3b82f6,#2563eb);box-shadow:0 4px 12px rgba(37,99,235,.25)}
+body.hb-blue .bs,body.hb-blue .role small{color:#6b7f99}
+body.hb-blue .role{color:#33507a}
+body.hb-blue .role:hover{background:#eef4fd}
+body.hb-blue .role.on{background:linear-gradient(135deg,#3b82f6,#2563eb);color:#fff}
+body.hb-blue .role.on small{color:#dbeafe}
+body.hb-blue .idbar{background:#eaf2ff;border-bottom-color:#cfe0fb;color:#1d4ed8}
+body.hb-blue .idbtn{border-color:#bfd6fb;background:#fff;color:#1d4ed8}
+body.hb-blue .idbtn.on{background:#2563eb;border-color:#2563eb;color:#fff}
+body.hb-blue .modes{background:#eef4fd;border-color:#d7e4f7}
+body.hb-blue .modes button{color:#4c6684}
+body.hb-blue .modes button.on{color:#1d4ed8}
+body.hb-blue #toast{background:#0f1e36;box-shadow:0 10px 30px rgba(10,30,65,.3)}
+body.hb-blue #modal{background:rgba(8,16,30,.5)}
+body.hb-blue #modal .modal-card{border:1px solid #d7e4f7;box-shadow:0 24px 60px rgba(10,30,65,.28)}
+body.hb-blue #modal .modal-card h3{color:#10233b}
+body.hb-blue #modal .modal-card p{color:#4c6684}
+body.hb-blue #modal .macts .btn{border-color:#bfd6fb;background:#fff;color:#1d4ed8;font-weight:650}
+body.hb-blue #modal .macts .btn:hover{border-color:#93b4e6;background:#eff6ff}
+body.hb-blue #modal .macts .btn.primary{border-color:transparent;background:linear-gradient(135deg,#3b82f6 0%,#2563eb 100%);color:#fff;box-shadow:0 5px 14px rgba(37,99,235,.26)}
+body.hb-blue #modal .macts .btn.primary:hover{background:linear-gradient(135deg,#2563eb 0%,#1d4ed8 100%)}
+body.hb-blue #modal .macts .btn:focus-visible{outline:2px solid #3b82f6;outline-offset:2px}
+body.hb-blue input:focus-visible,body.hb-blue select:focus-visible,body.hb-blue textarea:focus-visible{outline-color:#3b82f6 !important}
+body.hb-blue .ghost{border-color:#c9dcfb;background:#fff;color:#33507a}
+body.hb-blue .ghost:hover{border-color:#93b4e6;background:#eff6ff}
+body.hb-blue .brand .bs{color:#6b7f99}
+body.hb-blue #idbar span{color:#5f7694 !important}
