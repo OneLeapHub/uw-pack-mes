@@ -25,6 +25,7 @@ export interface ManagerSchedule {
   id: string;
   no: string;
   order: string;
+  orderKey: string;
   wsCode: string;
   ws: string;
   product: string;
@@ -60,17 +61,21 @@ export interface ManagerSchedule {
 
 export interface ManagerOrder {
   id: string;
+  key: string;
   no: string;
+  rowId: string;
   product: string;
   productName: string;
   wsCode: string;
   ws: string;
+  workshopName: string;
   qty: number;
   completedQty: number;
   remainingQty: number;
   due: string;
   dueIso: string;
   status: string;
+  closed: boolean;
   source: string;
   syncedAt: string;
   scheduledQty: number;
@@ -181,6 +186,7 @@ export interface ManagerOverview {
 
 export interface ManagerSchedulePayload {
   kingdeeOrderNo?: string;
+  kingdeeLineKey?: string;
   workshopCode: string;
   materialCode: string;
   qty: number;
@@ -204,8 +210,8 @@ export const managerApi = {
     http.post<ManagerOverview>(`/manager/schedules/${id}/withdraw`, { reason }),
   forceCompleteSchedule: (id: string, reason: string) =>
     http.post<ManagerOverview>(`/manager/schedules/${id}/force-complete`, { reason }),
-  rebindSchedule: (id: string, kingdeeOrderNo: string, diffReason: string) =>
-    http.post<ManagerOverview>(`/manager/schedules/${id}/rebind`, { kingdeeOrderNo, diffReason }),
+  rebindSchedule: (id: string, kingdeeLineKey: string, diffReason: string) =>
+    http.post<ManagerOverview>(`/manager/schedules/${id}/rebind`, { kingdeeLineKey, diffReason }),
   closeException: (id: string, note: string) =>
     http.post<ManagerOverview>(`/manager/exceptions/${id}/close`, { note }),
   refreshKingdee: () => http.post<unknown>('/kingdee/sync'),

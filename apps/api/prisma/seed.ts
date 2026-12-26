@@ -213,6 +213,8 @@ async function main(): Promise<void> {
     { orderNo: 'W003', product: p2, ws: 'CHAO_HAN', planned: 200, completed: 0, remaining: 200, due: '2026-12-22', planStart: '09:00:00', planFinish: '18:00:00', protoStatus: '待排产' },
   ];
   for (const o of orderSeed) {
+    const lineKey = `${o.orderNo}::ROW1`;
+    const dueDate = new Date(`${o.due}T00:00:00.000Z`);
     await prisma.kingdeeOrderCache.create({
       data: {
         orderNo: o.orderNo,
@@ -223,7 +225,31 @@ async function main(): Promise<void> {
         completedQty: o.completed,
         remainingQty: o.remaining,
         orderStatus: 'open',
-        dueDate: new Date(`${o.due}T00:00:00.000Z`),
+        dueDate,
+        planStartAt: at(o.planStart),
+        planFinishAt: at(o.planFinish),
+        rawPayload: { source: 'seed-demo', protoStatus: o.protoStatus },
+        syncedAt: at('09:00:00'),
+        updatedAt: at('09:00:00'),
+      },
+    });
+    await prisma.kingdeeWorkOrderCache.create({
+      data: {
+        lineKey,
+        billNo: o.orderNo,
+        rowId: 'ROW1',
+        bizDate: dueDate,
+        materialCode: o.product.materialCode,
+        materialName: o.product.name,
+        spec: o.product.spec,
+        unit: '件',
+        workshopName: o.ws === 'CHAO_HAN' ? '超声焊车间' : '板包装车间',
+        workshopCode: o.ws,
+        plannedQty: o.planned,
+        completedQty: o.completed,
+        docStatus: 'C',
+        bizStatus: o.protoStatus === '待排产' ? '1' : '3',
+        dueDate,
         planStartAt: at(o.planStart),
         planFinishAt: at(o.planFinish),
         rawPayload: { source: 'seed-demo', protoStatus: o.protoStatus },
@@ -245,7 +271,7 @@ async function main(): Promise<void> {
   const s1 = await prisma.productionSchedule.create({
     data: {
       scheduleNo: 'PS-20261215-01', productId: p1.id, materialCode: p1.materialCode, productName: p1.name, spec: p1.spec,
-      workshopCode: 'CHAO_HAN', qty: 500, dueDate: new Date('2026-12-18T00:00:00.000Z'), kingdeeOrderNo: 'W001',
+      workshopCode: 'CHAO_HAN', qty: 500, dueDate: new Date('2026-12-18T00:00:00.000Z'), kingdeeOrderNo: 'W001', kingdeeLineKey: 'W001::ROW1',
       status: 'in_progress', priority: 0, source: 'kingdee', createdBy: zhang.id, issuedBy: zhang.id, issuedAt: at('08:00:00'),
       receivedBy: zhang.id, receivedAt: at('08:05:00'), createdAt: at('08:00:00'), updatedAt: at('08:05:00'),
     },
@@ -253,7 +279,7 @@ async function main(): Promise<void> {
   const s2 = await prisma.productionSchedule.create({
     data: {
       scheduleNo: 'PS-20261215-02', productId: p1.id, materialCode: p1.materialCode, productName: p1.name, spec: p1.spec,
-      workshopCode: 'BAN_BAO', qty: 300, dueDate: new Date('2026-12-19T00:00:00.000Z'), kingdeeOrderNo: 'W002',
+      workshopCode: 'BAN_BAO', qty: 300, dueDate: new Date('2026-12-19T00:00:00.000Z'), kingdeeOrderNo: 'W002', kingdeeLineKey: 'W002::ROW1',
       status: 'in_progress', priority: 0, source: 'kingdee', createdBy: zheng.id, issuedBy: zheng.id, issuedAt: at('08:00:00'),
       receivedBy: zheng.id, receivedAt: at('08:06:00'), createdAt: at('08:00:00'), updatedAt: at('08:06:00'),
     },
@@ -261,7 +287,7 @@ async function main(): Promise<void> {
   const s3 = await prisma.productionSchedule.create({
     data: {
       scheduleNo: 'PS-20261215-03', productId: p2.id, materialCode: p2.materialCode, productName: p2.name, spec: p2.spec,
-      workshopCode: 'CHAO_HAN', qty: 200, dueDate: new Date('2026-12-22T00:00:00.000Z'), kingdeeOrderNo: 'W003',
+      workshopCode: 'CHAO_HAN', qty: 200, dueDate: new Date('2026-12-22T00:00:00.000Z'), kingdeeOrderNo: 'W003', kingdeeLineKey: 'W003::ROW1',
       status: 'pending_receive', priority: 0, source: 'kingdee', createdBy: zhang.id, issuedBy: zhang.id, issuedAt: at('09:00:00'),
       createdAt: at('09:00:00'), updatedAt: at('09:00:00'),
     },
@@ -433,6 +459,7 @@ async function main(): Promise<void> {
     defect_code: await prisma.defectCode.count(),
     exception_code: await prisma.exceptionCode.count(),
     kingdee_order_cache: await prisma.kingdeeOrderCache.count(),
+    kingdee_work_order_cache: await prisma.kingdeeWorkOrderCache.count(),
     production_schedule: await prisma.productionSchedule.count(),
     production_task: await prisma.productionTask.count(),
     attendance_shift: await prisma.attendanceShift.count(),

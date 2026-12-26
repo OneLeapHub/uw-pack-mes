@@ -17,6 +17,11 @@ export class CreateScheduleDto {
   @MaxLength(32, { message: '金蝶工单号不能超过 32 字' })
   kingdeeOrderNo?: string;
 
+  @IsOptional()
+  @IsString({ message: '金蝶工单行标识格式不正确' })
+  @MaxLength(128, { message: '金蝶工单行标识不能超过 128 字' })
+  kingdeeLineKey?: string;
+
   @IsString({ message: '请选择排产车间' })
   @IsIn(WS_CODES, { message: '请选择排产车间' })
   workshopCode!: string;
@@ -70,6 +75,11 @@ export class RebindScheduleDto {
   @IsString({ message: '金蝶工单号格式不正确' })
   @MaxLength(32, { message: '金蝶工单号不能超过 32 字' })
   kingdeeOrderNo?: string;
+
+  @IsOptional()
+  @IsString({ message: '金蝶工单行标识格式不正确' })
+  @MaxLength(128, { message: '金蝶工单行标识不能超过 128 字' })
+  kingdeeLineKey?: string;
 
   @IsOptional()
   @IsString({ message: '差异/补绑原因格式不正确' })

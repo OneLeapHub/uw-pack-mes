@@ -265,6 +265,7 @@ model ProductionSchedule {
   qty           Int       @db.UnsignedInt
   dueDate       DateTime  @map("due_date") @db.Date
   kingdeeOrderNo String?  @map("kingdee_order_no") @db.VarChar(32)
+  kingdeeLineKey String?  @map("kingdee_line_key") @db.VarChar(128)
   noOrderReason String?   @map("no_order_reason") @db.VarChar(255)
   status        String    @default("draft") @db.VarChar(32)
   remark        String?   @db.VarChar(255)
@@ -289,6 +290,7 @@ model ProductionSchedule {
 
   @@index([workshopCode, status])
   @@index([kingdeeOrderNo])
+  @@index([kingdeeLineKey])
   @@index([dueDate])
   @@map("production_schedule")
 }

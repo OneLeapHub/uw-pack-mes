@@ -5,8 +5,8 @@ import {
 } from '@nestjs/common';
 import type {
   ExceptionRecord,
-  KingdeeOrderCache,
   KingdeeSyncRun,
+  KingdeeWorkOrderCache,
   Process,
   ProductionSchedule,
   ProductionTask,
@@ -30,6 +30,23 @@ type Tx = import('@prisma/client').Prisma.TransactionClient;
 
 const WS_NAME: Record<string, string> = { CHAO_HAN: '超焊', BAN_BAO: '板包' };
 const WS_CODES = ['CHAO_HAN', 'BAN_BAO'] as const;
+const WORK_ORDER_WS_CODES = ['CHAO_HAN', 'BAN_BAO', 'WELD'] as const;
+const DOC_STATUS_LABEL: Record<string, string> = {
+  Z: '暂存',
+  A: '创建',
+  B: '审核中',
+  C: '已审核',
+  D: '重新审核',
+};
+const BIZ_STATUS_LABEL: Record<string, string> = {
+  '1': '计划',
+  '2': '计划确认',
+  '3': '下达',
+  '4': '开工',
+  '5': '完工',
+  '6': '结案',
+  '7': '取消',
+};
 const TZ_OFFSET_MS = 8 * 3600_000;
 const SCHEDULED_STATUSES = ['pending_receive', 'received', 'in_progress', 'completed'];
 const OPEN_TASK_STATUSES = ['pending_receive', 'in_progress', 'pending_report', 'returned_todo'];
@@ -111,11 +128,40 @@ function priorityValue(raw: string | undefined): number {
   return raw === 'urgent' || raw === '急' ? 1 : 0;
 }
 
-function orderStatusLabel(o: KingdeeOrderCache): string {
+/** 金蝶工单明细行（kingdee_work_order_cache）展示状态：演示行保留 protoStatus，真实同步用业务状态优先、单据状态兜底 */
+function workOrderStatusLabel(o: KingdeeWorkOrderCache): string {
   const raw = asRecord(o.rawPayload);
   if (typeof raw.protoStatus === 'string' && raw.protoStatus) return raw.protoStatus;
-  if (o.orderStatus === 'closed' || o.orderStatus === '已关闭') return '已关闭';
-  return '生产中';
+  if (o.bizStatus && BIZ_STATUS_LABEL[o.bizStatus]) return BIZ_STATUS_LABEL[o.bizStatus];
+  return DOC_STATUS_LABEL[o.docStatus] ?? o.docStatus ?? '未知';
+}
+
+function isWorkOrderClosed(o: KingdeeWorkOrderCache): boolean {
+  const label = workOrderStatusLabel(o);
+  if (['已关闭', '已取消', '取消', '已结案', '结案'].includes(label)) return true;
+  return o.bizStatus === '6' || o.bizStatus === '7';
+}
+
+/** 主管排产可用的金蝶工单明细行：优先 lineKey（推荐），兼容仅传单号且单号只有一条 MES 明细的旧调用 */
+async function resolveManagerWorkOrder(
+  tx: Tx | PrismaService,
+  input: { kingdeeLineKey?: string; kingdeeOrderNo?: string },
+): Promise<{ line: KingdeeWorkOrderCache | null; ambiguousBillNo?: string }> {
+  const lineKey = String(input.kingdeeLineKey ?? '').trim();
+  if (lineKey) {
+    const line = await tx.kingdeeWorkOrderCache.findUnique({ where: { lineKey } });
+    return { line };
+  }
+  const billNo = String(input.kingdeeOrderNo ?? '').trim();
+  if (!billNo) return { line: null };
+  const lines = await tx.kingdeeWorkOrderCache.findMany({
+    where: { billNo, workshopCode: { in: [...WORK_ORDER_WS_CODES] } },
+    orderBy: { id: 'asc' },
+  });
+  const mesLines = lines.filter((l) => (WS_CODES as readonly string[]).includes(l.workshopCode ?? ''));
+  if (mesLines.length === 1) return { line: mesLines[0] };
+  if (mesLines.length > 1) return { line: null, ambiguousBillNo: billNo };
+  return { line: null };
 }
 
 function parseDue(input: string, bizDate: string): Date {
@@ -202,15 +248,15 @@ export class ManagerService {
     return all.filter((t) => !INVALID_TASK_STATUSES.includes(t.status));
   }
 
-  /** 工单已排量：待接收/已接收/执行中/已完成（不含草稿、已撤回、已退回） */
+  /** 工单明细行已排量：按 lineKey 精确统计，待接收/已接收/执行中/已完成（不含草稿、已撤回、已退回） */
   private async occupiedForOrder(
     tx: Tx,
-    orderNo: string,
+    lineKey: string,
     excludeScheduleId?: bigint,
   ): Promise<{ scheduled: number; draft: number }> {
     const rows = await tx.productionSchedule.findMany({
       where: {
-        kingdeeOrderNo: orderNo,
+        kingdeeLineKey: lineKey,
         status: { in: [...SCHEDULED_STATUSES, 'draft'] },
         ...(excludeScheduleId ? { id: { not: excludeScheduleId } } : {}),
       },
@@ -227,7 +273,7 @@ export class ManagerService {
 
   /**
    * 新建/修改排产单公共校验，返回解析后的字段。
-   * 校验顺序与文案对齐 v0.5 原型 createSchedule。
+   * 绑定金蝶工单时：车间必须与工单车间一致；产品料号仅自动带出，允许改选其他启用产品。
    */
   private async validateScheduleInput(
     tx: Tx,
@@ -235,7 +281,7 @@ export class ManagerService {
     bizDate: string,
     editing?: ProductionSchedule,
   ): Promise<{
-    order: KingdeeOrderCache | null;
+    order: KingdeeWorkOrderCache | null;
     product: { id: bigint; materialCode: string; name: string; spec: string | null };
     workshopCode: string;
     qty: number;
@@ -244,15 +290,20 @@ export class ManagerService {
     noOrderReason: string;
     remark: string;
   }> {
-    const orderNo = String(dto.kingdeeOrderNo ?? '').trim();
-    let order: KingdeeOrderCache | null = null;
-    if (orderNo) {
-      order = await tx.kingdeeOrderCache.findUnique({ where: { orderNo } });
-      if (!order) {
-        throw new BadRequestException('所选工单不存在，请刷新工单池或改为手动排产');
+    const resolved = await resolveManagerWorkOrder(tx, dto);
+    if (resolved.ambiguousBillNo) {
+      throw new BadRequestException(`工单 ${resolved.ambiguousBillNo} 有多个车间/物料明细，请从工单池重新选择具体工单`);
+    }
+    const order = resolved.line;
+    if (!order && (String(dto.kingdeeLineKey ?? '').trim() || String(dto.kingdeeOrderNo ?? '').trim())) {
+      throw new BadRequestException('所选工单不存在，请刷新工单池或改为手动排产');
+    }
+    if (order) {
+      if (!(WS_CODES as readonly string[]).includes(order.workshopCode ?? '')) {
+        throw new BadRequestException('该工单不属于超焊/板包车间，不能在 MES 排产');
       }
-      if (orderStatusLabel(order) === '已关闭') {
-        throw new BadRequestException(`工单 ${order.orderNo} 已关闭，不能排产`);
+      if (isWorkOrderClosed(order)) {
+        throw new BadRequestException(`工单 ${order.billNo} 已关闭，不能排产`);
       }
     }
 
@@ -273,15 +324,10 @@ export class ManagerService {
       throw new BadRequestException(`产品“${product.materialCode} ${product.name}”已停用，不能用于新排产`);
     }
 
-    if (order) {
-      if (order.workshopCode && workshopCode !== order.workshopCode) {
-        throw new BadRequestException(
-          `排产车间必须与工单车间一致（${WS_NAME[order.workshopCode] ?? order.workshopCode}）`,
-        );
-      }
-      if (order.materialCode && materialCode !== order.materialCode) {
-        throw new BadRequestException(`料号必须与工单一致（${order.materialCode}）`);
-      }
+    if (order && order.workshopCode && workshopCode !== order.workshopCode) {
+      throw new BadRequestException(
+        `排产车间必须与工单车间一致（${WS_NAME[order.workshopCode] ?? order.workshopCode}）`,
+      );
     }
 
     const qty = Number(dto.qty);
@@ -299,11 +345,10 @@ export class ManagerService {
     }
 
     if (order) {
-      const occupied = await this.occupiedForOrder(tx, order.orderNo);
-      const selfQty = editing && editing.kingdeeOrderNo === order.orderNo ? editing.qty : 0;
+      const occupied = await this.occupiedForOrder(tx, order.lineKey);
+      const selfQty = editing && editing.kingdeeLineKey === order.lineKey ? editing.qty : 0;
       const rawRemain = order.plannedQty - occupied.scheduled - occupied.draft + selfQty;
-      const remain = Math.max(0, rawRemain);
-      if (qty > remain) {
+      if (qty > Math.max(0, rawRemain)) {
         throw new BadRequestException(
           `超出工单剩余可排 ${rawRemain}（含草稿）；如金蝶数量未更新，请改走不绑工单并填原因`,
         );
@@ -365,7 +410,10 @@ export class ManagerService {
       this.prisma.productionTask.findMany({ orderBy: { id: 'asc' } }),
       this.prisma.workReport.findMany({ orderBy: { id: 'asc' } }),
       this.prisma.workReportHourly.findMany({ orderBy: { id: 'asc' } }),
-      this.prisma.kingdeeOrderCache.findMany({ orderBy: [{ dueDate: 'asc' }, { orderNo: 'asc' }] }),
+      this.prisma.kingdeeWorkOrderCache.findMany({
+        where: { workshopCode: { in: [...WS_CODES] } },
+        orderBy: [{ dueDate: 'asc' }, { billNo: 'asc' }, { id: 'asc' }],
+      }),
       this.prisma.kingdeeSyncRun.findMany({
         where: { triggerType: 'manual' },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -521,6 +569,7 @@ export class ManagerService {
         id: s.id.toString(),
         no: s.scheduleNo,
         order: s.kingdeeOrderNo ?? '',
+        orderKey: s.kingdeeLineKey ?? '',
         wsCode: s.workshopCode,
         ws: WS_NAME[s.workshopCode] ?? s.workshopCode,
         product: s.materialCode,
@@ -555,34 +604,39 @@ export class ManagerService {
       };
     });
 
-    // 工单占用与视图
+    // 工单占用与视图（按金蝶工单明细行 lineKey 精确占用，同单多行互不混淆）
     const scheduledQtyByOrder = new Map<string, number>();
     const draftQtyByOrder = new Map<string, number>();
     for (const s of schedules) {
-      if (!s.kingdeeOrderNo) continue;
+      if (!s.kingdeeLineKey) continue;
       if (SCHEDULED_STATUSES.includes(s.status)) {
-        scheduledQtyByOrder.set(s.kingdeeOrderNo, (scheduledQtyByOrder.get(s.kingdeeOrderNo) ?? 0) + s.qty);
+        scheduledQtyByOrder.set(s.kingdeeLineKey, (scheduledQtyByOrder.get(s.kingdeeLineKey) ?? 0) + s.qty);
       } else if (s.status === 'draft') {
-        draftQtyByOrder.set(s.kingdeeOrderNo, (draftQtyByOrder.get(s.kingdeeOrderNo) ?? 0) + s.qty);
+        draftQtyByOrder.set(s.kingdeeLineKey, (draftQtyByOrder.get(s.kingdeeLineKey) ?? 0) + s.qty);
       }
     }
     const orderViews = orders.map((o) => {
-      const scheduledQty = scheduledQtyByOrder.get(o.orderNo) ?? 0;
-      const draftQty = draftQtyByOrder.get(o.orderNo) ?? 0;
+      const wsCode = o.workshopCode ?? '';
+      const scheduledQty = scheduledQtyByOrder.get(o.lineKey) ?? 0;
+      const draftQty = draftQtyByOrder.get(o.lineKey) ?? 0;
       const remain = Math.max(0, o.plannedQty - scheduledQty - draftQty);
       return {
         id: o.id.toString(),
-        no: o.orderNo,
+        key: o.lineKey,
+        no: o.billNo,
+        rowId: o.rowId,
         product: o.materialCode,
         productName: productLabel(o.materialCode, o.materialName),
-        wsCode: o.workshopCode,
-        ws: WS_NAME[o.workshopCode] ?? o.workshopCode,
+        wsCode,
+        ws: WS_NAME[wsCode] ?? (o.workshopName || wsCode),
+        workshopName: o.workshopName,
         qty: o.plannedQty,
         completedQty: o.completedQty,
-        remainingQty: o.remainingQty,
+        remainingQty: Math.max(0, o.plannedQty - o.completedQty),
         due: fmtDateShort(o.dueDate),
         dueIso: fmtDateIso(o.dueDate),
-        status: orderStatusLabel(o),
+        status: workOrderStatusLabel(o),
+        closed: isWorkOrderClosed(o),
         source: '金蝶',
         syncedAt: fmtHM(o.syncedAt),
         scheduledQty,
@@ -691,15 +745,15 @@ export class ManagerService {
     // 交期风险
     const todayNo = dayNo(todayMmDd(bizDate));
     const activeOrders = orderViews.filter((o) => o.status !== '已关闭' && o.status !== '待排产');
-    const taskOrderNo = new Map<string, string>();
+    const scheduleLineKey = new Map<string, string>();
     for (const s of schedules) {
-      if (s.kingdeeOrderNo) taskOrderNo.set(s.id.toString(), s.kingdeeOrderNo);
+      if (s.kingdeeLineKey) scheduleLineKey.set(s.id.toString(), s.kingdeeLineKey);
     }
     const riskRank: Record<string, number> = { 高: 4, 中: 3, 无法预计: 2, 低: 1 };
     const risks = activeOrders
       .map((o) => {
         const q = validTasks
-          .filter((t) => taskOrderNo.get(t.scheduleId.toString()) === o.no)
+          .filter((t) => scheduleLineKey.get(t.scheduleId.toString()) === o.key)
           .reduce((a, t) => a + qualifiedOf(t), 0);
         const remain = Math.max(0, o.qty - q);
         const pct = o.qty ? Math.min(100, Math.round((q / o.qty) * 100)) : 0;
@@ -859,7 +913,8 @@ export class ManagerService {
           workshopCode: v.workshopCode,
           qty: v.qty,
           dueDate: v.dueDate,
-          kingdeeOrderNo: v.order?.orderNo ?? null,
+          kingdeeOrderNo: v.order?.billNo ?? null,
+          kingdeeLineKey: v.order?.lineKey ?? null,
           noOrderReason: v.noOrderReason || null,
           status: 'draft',
           remark: v.remark || null,
@@ -880,7 +935,8 @@ export class ManagerService {
           operatorRole: user.roleCode,
           detail: {
             scheduleNo,
-            orderNo: v.order?.orderNo ?? null,
+            orderNo: v.order?.billNo ?? null,
+            orderKey: v.order?.lineKey ?? null,
             qty: v.qty,
             workshopCode: v.workshopCode,
           },
@@ -894,8 +950,8 @@ export class ManagerService {
         'production_schedule',
         row.id,
         scheduleNo,
-        `新建排产单 ${scheduleNo}（${v.order ? `工单 ${v.order.orderNo}` : '手动排产'}）`,
-        { orderNo: v.order?.orderNo ?? null, qty: v.qty, workshopCode: v.workshopCode },
+        `新建排产单 ${scheduleNo}（${v.order ? `工单 ${v.order.billNo}` : '手动排产'}）`,
+        { orderNo: v.order?.billNo ?? null, orderKey: v.order?.lineKey ?? null, qty: v.qty, workshopCode: v.workshopCode },
       );
     });
     return this.overview(user);
@@ -934,7 +990,7 @@ export class ManagerService {
         }
       }
       const keepBind =
-        !!v.order && prevOrderSource === '金蝶后补绑' && existing.kingdeeOrderNo === v.order.orderNo;
+        !!v.order && prevOrderSource === '金蝶后补绑' && existing.kingdeeLineKey === v.order.lineKey;
       const newOrderSource = v.order ? (keepBind ? '金蝶后补绑' : '金蝶工单') : '手动排产';
       const source = v.order ? 'kingdee' : 'manual';
       await tx.productionSchedule.update({
@@ -947,7 +1003,8 @@ export class ManagerService {
           workshopCode: v.workshopCode,
           qty: v.qty,
           dueDate: v.dueDate,
-          kingdeeOrderNo: v.order?.orderNo ?? null,
+          kingdeeOrderNo: v.order?.billNo ?? null,
+          kingdeeLineKey: v.order?.lineKey ?? null,
           noOrderReason: v.noOrderReason || null,
           remark: v.remark || null,
           priority: v.priority,
@@ -966,7 +1023,8 @@ export class ManagerService {
           operatorRole: user.roleCode,
           detail: {
             scheduleNo: existing.scheduleNo,
-            orderNo: v.order?.orderNo ?? null,
+            orderNo: v.order?.billNo ?? null,
+            orderKey: v.order?.lineKey ?? null,
             qty: v.qty,
             due: fmtDateShort(v.dueDate),
             workshopCode: v.workshopCode,
@@ -983,7 +1041,7 @@ export class ManagerService {
         existing.id,
         existing.scheduleNo,
         `修改排产单 ${existing.scheduleNo}`,
-        { orderNo: v.order?.orderNo ?? null, qty: v.qty },
+        { orderNo: v.order?.billNo ?? null, orderKey: v.order?.lineKey ?? null, qty: v.qty },
       );
     });
     return this.overview(user);
@@ -1196,18 +1254,28 @@ export class ManagerService {
       if (s.kingdeeOrderNo || ['withdrawn', 'completed'].includes(s.status)) {
         throw new BadRequestException('该排产单不能补绑工单');
       }
+      const lineKey = String(dto.kingdeeLineKey ?? '').trim();
       const orderNo = String(dto.kingdeeOrderNo ?? '').trim();
-      if (!orderNo) throw new BadRequestException('请选择要补绑的金蝶工单');
-      const order = await tx.kingdeeOrderCache.findUnique({ where: { orderNo } });
-      if (!order) throw new BadRequestException(`工单池没有 ${orderNo}，请先刷新金蝶工单`);
-      if (orderStatusLabel(order) === '已关闭') {
-        throw new BadRequestException(`工单 ${order.orderNo} 已关闭，不能补绑`);
+      const inputLabel = lineKey || orderNo;
+      if (!inputLabel) throw new BadRequestException('请选择要补绑的金蝶工单');
+      const resolved = await resolveManagerWorkOrder(tx, dto);
+      if (resolved.ambiguousBillNo) {
+        throw new BadRequestException(`工单 ${resolved.ambiguousBillNo} 有多个车间/物料明细，请从工单池重新选择具体工单`);
       }
-      if (order.materialCode !== s.materialCode || order.workshopCode !== s.workshopCode) {
-        throw new BadRequestException('工单料号/车间与排产单不一致，不能补绑');
+      const order = resolved.line;
+      if (!order) throw new BadRequestException(`工单池没有 ${inputLabel}，请先刷新金蝶工单`);
+      if (!(WS_CODES as readonly string[]).includes(order.workshopCode ?? '')) {
+        throw new BadRequestException('该工单不属于超焊/板包车间，不能在 MES 排产');
       }
-      const occupied = await this.occupiedForOrder(tx, order.orderNo, s.id);
-      const remain = Math.max(0, order.plannedQty - occupied.scheduled - occupied.draft);
+      if (isWorkOrderClosed(order)) {
+        throw new BadRequestException(`工单 ${order.billNo} 已关闭，不能补绑`);
+      }
+      if (order.workshopCode !== s.workshopCode) {
+        throw new BadRequestException('工单车间与排产单不一致，不能补绑');
+      }
+      const occupied = await this.occupiedForOrder(tx, order.lineKey, s.id);
+      const rawRemain = order.plannedQty - occupied.scheduled - occupied.draft;
+      const remain = Math.max(0, rawRemain);
       const diffReason = String(dto.diffReason ?? '').trim();
       if (s.qty > remain && !diffReason) {
         throw new BadRequestException('超过工单当前可排量，必须填写差异/补绑原因');
@@ -1215,7 +1283,8 @@ export class ManagerService {
       await tx.productionSchedule.update({
         where: { id },
         data: {
-          kingdeeOrderNo: order.orderNo,
+          kingdeeOrderNo: order.billNo,
+          kingdeeLineKey: order.lineKey,
           source: 'kingdee',
           version: { increment: 1 },
           updatedAt: now,
@@ -1232,7 +1301,8 @@ export class ManagerService {
           reason: diffReason || '金蝶工单同步后补绑',
           detail: {
             from: '未绑工单',
-            to: order.orderNo,
+            to: order.billNo,
+            toKey: order.lineKey,
             diffReason,
             bindDifferenceReason: diffReason,
             orderSource: '金蝶后补绑',
@@ -1247,8 +1317,8 @@ export class ManagerService {
         'production_schedule',
         id,
         s.scheduleNo,
-        `补绑工单 ${s.scheduleNo} → ${order.orderNo}${diffReason ? `：${diffReason}` : ''}`,
-        { from: s.kingdeeOrderNo ?? null, to: order.orderNo, diffReason },
+        `补绑工单 ${s.scheduleNo} → ${order.billNo}${diffReason ? `：${diffReason}` : ''}`,
+        { from: s.kingdeeOrderNo ?? null, to: order.billNo, toKey: order.lineKey, diffReason },
       );
     });
     return this.overview(user);

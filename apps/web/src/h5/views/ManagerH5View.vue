@@ -494,7 +494,7 @@ const {
               </div>
               <div class="mgr-h5-list">
                 <template v-if="ordersSorted.length">
-                  <div v-for="o in ordersSorted" :key="o.no" class="mgr-m-order" :data-order="o.no">
+                  <div v-for="o in ordersSorted" :key="o.key" class="mgr-m-order" :data-order="o.no" :data-order-key="o.key">
                     <div class="mgr-m-order-head">
                       <div><b>{{ o.no }}</b><span class="mgr-ws-tag sm">{{ o.ws }}</span></div>
                       <span class="pill" :class="statusCls(o.status === '待排产' && o.scheduledQty > 0 ? '已排产' : o.status)">
@@ -510,7 +510,7 @@ const {
                     </div>
                     <div class="mgr-m-order-foot">
                       <span>交期 {{ o.due || '—' }} · {{ o.source }}</span>
-                      <button v-if="o.remain > 0" class="btn sm primary" type="button" @click="openNewSchedule(o.no)">去排产</button>
+                      <button v-if="o.remain > 0" class="btn sm primary" type="button" @click="openNewSchedule(o.key)">去排产</button>
                       <span v-else class="muted small">已排满</span>
                     </div>
                   </div>
@@ -754,8 +754,8 @@ const {
                 <option value="">不绑工单（手动排产，需填原因）</option>
                 <option
                   v-for="o in orders"
-                  :key="o.no"
-                  :value="o.no"
+                  :key="o.key"
+                  :value="o.key"
                   :disabled="orderOptionDisabled(o)"
                 >{{ orderOptionText(o) }}</option>
               </select>
@@ -767,7 +767,7 @@ const {
               </select>
             </label>
             <label>
-              <span>产品料号（可输入关键字搜索）</span>
+              <span>产品料号（选工单自动带出，仍可改选）</span>
               <div class="mgr-combo" id="nsProductCombo">
                 <input type="hidden" id="nsProduct" :value="schedForm.materialCode" />
                 <div class="mgr-combo-control">
@@ -882,10 +882,10 @@ const {
           </div>
           <label class="mgr-field">
             <span>选择金蝶工单</span>
-            <select id="mgrBindOrder" v-model="bindForm.orderNo" :disabled="!bindCandidates.length">
+            <select id="mgrBindOrder" v-model="bindForm.orderKey" :disabled="!bindCandidates.length">
               <template v-if="bindCandidates.length">
-                <option v-for="o in bindCandidates" :key="o.no" :value="o.no">
-                  {{ o.no }} · 计划 {{ o.qty }} · 当前可排 {{ o.remain }} · 交期 {{ o.due }}
+                <option v-for="o in bindCandidates" :key="o.key" :value="o.key">
+                  {{ o.no }} · {{ o.ws }} · {{ productName(o.product) }} · 计划 {{ o.qty }} · 当前可排 {{ o.remain }} · 交期 {{ o.due }}
                 </option>
               </template>
               <option v-else value="">暂无可补绑金蝶工单</option>

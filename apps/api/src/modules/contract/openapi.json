@@ -10314,6 +10314,10 @@
             "type": "string",
             "description": "金蝶工单号"
           },
+          "kingdeeLineKey": {
+            "type": "string",
+            "description": "金蝶工单明细行键"
+          },
           "workshopCode": {
             "type": "string",
             "description": "车间编码",
@@ -10368,6 +10372,10 @@
           "kingdeeOrderNo": {
             "type": "string",
             "description": "金蝶工单号"
+          },
+          "kingdeeLineKey": {
+            "type": "string",
+            "description": "金蝶工单明细行键"
           },
           "workshopCode": {
             "type": "string",
@@ -10441,6 +10449,10 @@
           "kingdeeOrderNo": {
             "type": "string",
             "description": "金蝶工单号"
+          },
+          "kingdeeLineKey": {
+            "type": "string",
+            "description": "金蝶工单明细行键"
           },
           "diffReason": {
             "type": "string",

@@ -81,7 +81,7 @@ const comboQuery = ref('');
 const comboActive = ref(0);
 const withdrawForm = reactive({ reason: '' });
 const forceForm = reactive({ reason: '' });
-const bindForm = reactive({ orderNo: '', diffReason: '' });
+const bindForm = reactive({ orderKey: '', diffReason: '' });
 const excForm = reactive({ note: '' });
 
 const toastMsg = ref('');
@@ -159,6 +159,20 @@ function statusCls(st: string): string {
     待排产: 'p-amber',
     已排产: 'p-blue',
     生产中: 'p-blue',
+    计划: 'p-gray',
+    计划确认: 'p-amber',
+    下达: 'p-blue',
+    开工: 'p-blue',
+    完工: 'p-green',
+    结案: 'p-green',
+    取消: 'p-gray',
+    已关闭: 'p-gray',
+    已结案: 'p-green',
+    创建: 'p-amber',
+    审核中: 'p-amber',
+    已审核: 'p-green',
+    重新审核: 'p-amber',
+    暂存: 'p-gray',
     已确认: 'p-green',
     已驳回: 'p-red',
   };
@@ -558,25 +572,29 @@ function focusModal(): void {
     }
   });
 }
-function openNewSchedule(orderNo?: string): void {
+function openNewSchedule(orderKey?: string): void {
   activeTab.value = 'schedules';
   query.value = '';
   searchDraft.value = '';
   editingId.value = '';
-  const o = orderNo ? (ov.value?.orders.find((x) => x.no === orderNo) ?? null) : null;
-  schedForm.order = o ? o.no : '';
+  const o = orderKey ? (ov.value?.orders.find((x) => x.key === orderKey) ?? null) : null;
+  schedForm.order = o ? o.key : '';
   schedForm.wsCode = o ? o.wsCode : 'CHAO_HAN';
   const code = o ? o.product : defaultProductCode();
   schedForm.materialCode = code;
   productInput.value = prodLabel(code);
   schedForm.qty = o ? String(Math.max(1, o.remain)) : '';
-  schedForm.due = o ? o.due : '';
+  schedForm.due = o ? o.dueIso || (o.due && o.due !== '—' ? o.due : '') : '';
   schedForm.priority = '普通';
   schedForm.noOrderReason = '';
   schedForm.remark = '';
   comboOpen.value = false;
   modal.value = { kind: 'schedule', targetNo: '' };
   focusModal();
+}
+function findOrderByLegacyNo(no: string): ManagerOrder | null {
+  const hits = orders.value.filter((x) => x.no === no);
+  return hits.length === 1 ? hits[0] : null;
 }
 function openEditSchedule(no: string): void {
   const s = findSchedule(no);
@@ -586,7 +604,8 @@ function openEditSchedule(no: string): void {
   }
   activeTab.value = 'schedules';
   editingId.value = s.id;
-  schedForm.order = s.order;
+  const legacy = !s.orderKey && s.order ? findOrderByLegacyNo(s.order) : null;
+  schedForm.order = s.orderKey || legacy?.key || '';
   schedForm.wsCode = s.wsCode;
   schedForm.materialCode = s.product;
   productInput.value = prodLabel(s.product);
@@ -600,8 +619,8 @@ function openEditSchedule(no: string): void {
   focusModal();
 }
 function onOrderSelect(): void {
-  const no = schedForm.order;
-  const o = no ? (ov.value?.orders.find((x) => x.no === no) ?? null) : null;
+  const key = schedForm.order;
+  const o = key ? (ov.value?.orders.find((x) => x.key === key) ?? null) : null;
   const editing = editingSchedule.value;
   if (o) {
     schedForm.wsCode = o.wsCode;
@@ -610,7 +629,7 @@ function onOrderSelect(): void {
     closeCombo();
     if (!editing) {
       if (o.remain > 0) schedForm.qty = String(o.remain);
-      if (o.due) schedForm.due = o.due;
+      schedForm.due = o.dueIso || (o.due && o.due !== '—' ? o.due : '');
     }
   } else {
     const code = (editing && editing.product) || defaultProductCode();
@@ -623,18 +642,23 @@ function onOrderSelect(): void {
     }
   }
 }
-function orderOptionRem(o: ManagerOrder): number {
+function editingOrderQty(o: ManagerOrder): number {
   const editing = editingSchedule.value;
-  return Math.max(0, o.qty - o.scheduledQty - o.draftQty + (editing && editing.order === o.no ? editing.qty : 0));
+  if (!editing) return 0;
+  if (editing.orderKey) return editing.orderKey === o.key ? editing.qty : 0;
+  return editing.order && editing.order === o.no ? editing.qty : 0;
+}
+function orderOptionRem(o: ManagerOrder): number {
+  return Math.max(0, o.qty - o.scheduledQty - o.draftQty + editingOrderQty(o));
 }
 function orderOptionDisabled(o: ManagerOrder): boolean {
-  const isSel = schedForm.order === o.no;
-  return o.status === '已关闭' || (orderOptionRem(o) <= 0 && !isSel);
+  const isSel = schedForm.order === o.key;
+  return o.closed || (orderOptionRem(o) <= 0 && !isSel);
 }
 function orderOptionText(o: ManagerOrder): string {
   const rem = orderOptionRem(o);
-  const isSel = schedForm.order === o.no;
-  const closed = o.status === '已关闭';
+  const isSel = schedForm.order === o.key;
+  const closed = o.closed;
   const full = rem <= 0 && !isSel;
   return (
     `${o.no} · ${o.ws} · ${productName(o.product)} · 计划 ${o.qty} · 剩 ${rem} · 交期 ${o.due}` +
@@ -649,13 +673,13 @@ async function submitSchedule(): Promise<void> {
     closeModal();
     return;
   }
-  const orderNo = schedForm.order.trim();
-  const o = orderNo ? (ov.value?.orders.find((x) => x.no === orderNo) ?? null) : null;
-  if (orderNo && !o) {
+  const orderKey = schedForm.order.trim();
+  const o = orderKey ? (ov.value?.orders.find((x) => x.key === orderKey) ?? null) : null;
+  if (orderKey && !o) {
     toast('所选工单不存在，请刷新工单池或改为手动排产');
     return;
   }
-  if (o && o.status === '已关闭') {
+  if (o && o.closed) {
     toast(`工单 ${o.no} 已关闭，不能排产`);
     return;
   }
@@ -683,10 +707,7 @@ async function submitSchedule(): Promise<void> {
       toast(`排产车间必须与工单车间一致（${o.ws}）`);
       return;
     }
-    if (o.product && product !== o.product) {
-      toast(`料号必须与工单一致（${o.product}）`);
-      return;
-    }
+    // 产品料号仅由工单自动带出，允许主管按现场实际情况改选其他启用产品，不再硬校验与工单一致
   }
   const qty = Number(schedForm.qty);
   if (!Number.isInteger(qty) || qty <= 0) {
@@ -704,14 +725,15 @@ async function submitSchedule(): Promise<void> {
     return;
   }
   if (o) {
-    const occupied = o.scheduledQty + o.draftQty - (editing && editing.order === o.no ? editing.qty : 0);
+    const occupied = o.scheduledQty + o.draftQty - editingOrderQty(o);
     if (qty > Math.max(0, o.qty - occupied)) {
       toast(`超出工单剩余可排 ${o.qty - occupied}（含草稿）；如金蝶数量未更新，请改走不绑工单并填原因`);
       return;
     }
   }
   const payload: ManagerSchedulePayload = {
-    kingdeeOrderNo: orderNo || undefined,
+    kingdeeOrderNo: o?.no || undefined,
+    kingdeeLineKey: o?.key || undefined,
     workshopCode: schedForm.wsCode,
     materialCode: product,
     qty,
@@ -830,10 +852,8 @@ async function openScheduleModal(kind: ModalKind, no: string): Promise<void> {
       toast('该排产单不能补绑工单');
       return;
     }
-    const cands = (ov.value?.orders ?? []).filter(
-      (o) => o.status !== '已关闭' && o.product === s.product && o.ws === s.ws,
-    );
-    bindForm.orderNo = cands[0]?.no ?? '';
+    const cands = (ov.value?.orders ?? []).filter((o) => !o.closed && o.wsCode === s.wsCode);
+    bindForm.orderKey = cands[0]?.key ?? '';
     bindForm.diffReason = '';
   }
   modal.value = { kind, targetNo: no };
@@ -917,9 +937,7 @@ const bindCandidates = computed(() => {
   if (!m || m.kind !== 'bind') return [] as ManagerOrder[];
   const s = findSchedule(m.targetNo);
   if (!s) return [] as ManagerOrder[];
-  return (ov.value?.orders ?? []).filter(
-    (o) => o.status !== '已关闭' && o.product === s.product && o.ws === s.ws,
-  );
+  return (ov.value?.orders ?? []).filter((o) => !o.closed && o.wsCode === s.wsCode);
 });
 async function submitBind(): Promise<void> {
   if (busy.value) return;
@@ -930,25 +948,25 @@ async function submitBind(): Promise<void> {
     toast('该排产单不能补绑工单');
     return;
   }
-  const input = bindForm.orderNo.trim();
+  const input = bindForm.orderKey.trim();
   if (!input) {
     toast('请选择要补绑的金蝶工单');
     return;
   }
-  const o = ov.value?.orders.find((x) => x.no === input);
+  const o = ov.value?.orders.find((x) => x.key === input);
   if (!o) {
-    toast(`工单池没有 ${input}，请先刷新金蝶工单`);
+    toast('工单池没有该金蝶工单，请先刷新金蝶工单');
     return;
   }
-  if (o.status === '已关闭') {
+  if (o.closed) {
     toast(`工单 ${o.no} 已关闭，不能补绑`);
     return;
   }
-  if (o.product !== s.product || o.ws !== s.ws) {
-    toast('工单料号/车间与排产单不一致，不能补绑');
+  if (o.wsCode !== s.wsCode) {
+    toast('工单车间与排产单不一致，不能补绑');
     return;
   }
-  const used = o.scheduledQty + o.draftQty - (s.order === o.no ? s.qty : 0);
+  const used = o.scheduledQty + o.draftQty - (s.orderKey && s.orderKey === o.key ? s.qty : 0);
   const remain = Math.max(0, o.qty - used);
   const reason = bindForm.diffReason.trim();
   if (s.qty > remain && !reason) {
