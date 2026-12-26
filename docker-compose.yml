@@ -1,33 +1,9 @@
 # uw-pack-mes 集成中心沙箱/演示部署（平台口径：app 容器固定名 ${HUB_SYSTEM_ID}、容器内固定监听 3000、不写 ports；对外由 Caddy 子域反代）
 #
-# 服务：
-#   app   —— 单容器网关 3000：Hub 适配器（验票/own 实体/role-report）+ MES Nest API + PC/H5 前端
-#   mysql —— MES 业务库（仅容器网络内可达，不暴露宿主机端口；首次空库自动迁移 + 演示 seed）
+# 平台沙箱按单 app 容器拉起，因此数据库随 app 同容器运行：
+#   app —— 单容器网关 3000：Hub 适配器（验票/own 实体/role-report）+ 内嵌 MariaDB（MySQL 兼容，127.0.0.1:3306）
+#          + MES Nest API（127.0.0.1:3102）+ PC/H5 前端；首次空库自动迁移 + 演示 seed，数据持久化在 ./data
 services:
-  mysql:
-    image: mysql:8.0
-    container_name: ${HUB_SYSTEM_ID:?项目根 .env 缺少 HUB_SYSTEM_ID}-mysql
-    restart: unless-stopped
-    environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-mes_v05_root}
-      MYSQL_DATABASE: mes_v05
-      MYSQL_USER: mes
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-mes_v05_pass}
-      TZ: Asia/Shanghai
-    command:
-      - --character-set-server=utf8mb4
-      - --collation-server=utf8mb4_unicode_ci
-      - --default-time-zone=+08:00
-      - --skip-log-bin
-    volumes:
-      - uw_pack_mes_mysql_data:/var/lib/mysql
-    healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$${MYSQL_ROOT_PASSWORD} --silent"]
-      interval: 5s
-      timeout: 5s
-      retries: 30
-      start_period: 20s
-
   app:
     build:
       context: .
@@ -35,9 +11,6 @@ services:
     image: business-system-${HUB_SYSTEM_ID}:latest
     container_name: ${HUB_SYSTEM_ID:?项目根 .env 缺少 HUB_SYSTEM_ID（把开工包 B 块五行落盘为 .env）}
     restart: unless-stopped
-    depends_on:
-      mysql:
-        condition: service_healthy
     env_file:
       - .env
     environment:
@@ -53,7 +26,10 @@ services:
       COOKIE_SECURE: "false"
       SESSION_TTL_HOURS: "12"
       STORAGE_DIR: /app/data/storage
-      DATABASE_URL: mysql://mes:${MYSQL_PASSWORD:-mes_v05_pass}@mysql:3306/mes_v05
+      # 内嵌 MariaDB（不依赖 compose 多服务/DNS），数据持久化在宿主 ./data/mysql
+      EMBEDDED_DB: "true"
+      MYSQL_DATA_DIR: /app/data/mysql
+      DATABASE_URL: mysql://root@127.0.0.1:3306/mes_v05
       HUB_STATE_FILE: /app/data/state.json
       HUB_ADAPTER_PORT: "3101"
       MES_API_PORT: "3102"
@@ -66,7 +42,4 @@ services:
       interval: 15s
       timeout: 5s
       retries: 10
-      start_period: 60s
-
-volumes:
-  uw_pack_mes_mysql_data:
+      start_period: 90s

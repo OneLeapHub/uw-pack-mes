@@ -18,15 +18,21 @@ RUN pnpm --filter @mes-v05/api prisma:generate \
 
 FROM node:22-bookworm-slim AS runner
 WORKDIR /app
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends openssl ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
+# MariaDB 作为内置数据库与 MES API 同容器运行（平台沙箱按单 app 容器拉起；数据落 ./data/mysql）
+RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
+  && chmod +x /usr/sbin/policy-rc.d \
+  && apt-get update \
+  && apt-get install -y --no-install-recommends openssl ca-certificates mariadb-server mariadb-client \
+  && rm -rf /var/lib/mysql /var/log/mysql /var/lib/apt/lists/* /usr/sbin/policy-rc.d
 ENV NODE_ENV=production \
     TZ=Asia/Shanghai \
     PORT=3000 \
     HOST=0.0.0.0 \
     HUB_ADAPTER_PORT=3101 \
     MES_API_PORT=3102 \
+    EMBEDDED_DB=true \
+    MYSQL_DATA_DIR=/app/data/mysql \
+    DATABASE_URL=mysql://root@127.0.0.1:3306/mes_v05 \
     AUTH_MODE=mock \
     ALLOW_DEMO_SEED=true \
     APP_FAKE_NOW=2026-12-15T09:00:00+08:00 \

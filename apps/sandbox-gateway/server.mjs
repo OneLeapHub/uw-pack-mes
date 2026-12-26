@@ -61,6 +61,8 @@ let shutdown = false;
 let adapterChild = null;
 /** @type {import('node:child_process').ChildProcess | null} */
 let apiChild = null;
+/** @type {import('node:child_process').ChildProcess | null} */
+let mariadbChild = null;
 
 // 运行期诊断（/__diag，只暴露引导阶段与最近子进程日志，不含任何环境变量/凭证）
 const diagLines = [];
@@ -207,6 +209,99 @@ async function inspectDatabaseTargets() {
   return { currentHost: parsed.hostname, candidates, reachableHost: reachable?.host ?? null };
 }
 
+function firstExisting(paths) {
+  return paths.find((p) => {
+    try {
+      return fs.existsSync(p);
+    } catch {
+      return false;
+    }
+  });
+}
+
+async function startEmbeddedMariaDb() {
+  const dataDir = process.env.MYSQL_DATA_DIR || path.join(ROOT, 'data/mysql');
+  const runDir = path.join(ROOT, 'data/mysql-run');
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(runDir, { recursive: true });
+  const socketPath = path.join(runDir, 'mariadb.sock');
+  const pidPath = path.join(runDir, 'mariadb.pid');
+  const installDb = firstExisting(['/usr/bin/mariadb-install-db', '/usr/bin/mysql_install_db']);
+  const serverBin = firstExisting(['/usr/sbin/mariadbd', '/usr/sbin/mysqld', '/usr/bin/mariadbd']);
+  const clientBin = firstExisting(['/usr/bin/mariadb', '/usr/bin/mysql']);
+  if (!serverBin || !clientBin) {
+    throw new Error(`镜像内未找到 MariaDB 可执行文件（server=${serverBin || '缺失'} client=${clientBin || '缺失'}）`);
+  }
+  const initialized = fs.existsSync(path.join(dataDir, 'mysql'));
+  if (!initialized) {
+    setStage('embedded-db-init');
+    if (!installDb) throw new Error('镜像内未找到 mariadb-install-db');
+    const init = await runCommand(
+      installDb,
+      ['--user=root', '--basedir=/usr', `--datadir=${dataDir}`, '--auth-root-authentication-method=normal'],
+      { cwd: ROOT, env: process.env },
+    );
+    if (init.code !== 0) throw new Error(`mariadb-install-db 失败：${(init.error || `code=${init.code}`).slice(-800)}`);
+  }
+  setStage('embedded-db-start');
+  const serverArgs = [
+    '--no-defaults',
+    '--user=root',
+    '--basedir=/usr',
+    `--datadir=${dataDir}`,
+    `--socket=${socketPath}`,
+    `--pid-file=${pidPath}`,
+    '--port=3306',
+    '--bind-address=127.0.0.1',
+    '--skip-grant-tables',
+    '--skip-networking=0',
+    '--character-set-server=utf8mb4',
+    '--collation-server=utf8mb4_unicode_ci',
+    '--default-time-zone=+08:00',
+    '--innodb-use-native-aio=0',
+    '--innodb-buffer-pool-size=64M',
+    '--performance-schema=OFF',
+    '--max-connections=50',
+  ];
+  mariadbChild = spawn(serverBin, serverArgs, { cwd: ROOT, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+  bootstrapState.mariadbPid = mariadbChild.pid ?? null;
+  pipeLines(mariadbChild.stdout, (line) => console.log('[mariadb]', line));
+  pipeLines(mariadbChild.stderr, (line) => console.error('[mariadb]', line));
+  mariadbChild.on('error', (err) => record(`mariadb spawn error: ${err.message}`));
+  mariadbChild.on('exit', (code, signal) => {
+    mariadbChild = null;
+    bootstrapState.mariadbPid = null;
+    if (!shutdown) record(`mariadb exited code=${code} signal=${signal}`);
+  });
+  let listening = false;
+  for (let i = 1; i <= 60 && !shutdown; i += 1) {
+    if ((await probeTcp('127.0.0.1', 3306)) === 'ok') {
+      listening = true;
+      break;
+    }
+    await sleep(1000);
+  }
+  if (!listening) throw new Error('嵌入式 MariaDB 未在 60 秒内监听 127.0.0.1:3306');
+  const createDb = await runCommand(
+    clientBin,
+    [
+      '--no-defaults',
+      '--protocol=tcp',
+      '-h',
+      '127.0.0.1',
+      '-P',
+      '3306',
+      '-u',
+      'root',
+      '-e',
+      'CREATE DATABASE IF NOT EXISTS mes_v05 CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;',
+    ],
+    { cwd: ROOT, env: process.env },
+  );
+  if (createDb.code !== 0) throw new Error(`创建 mes_v05 数据库失败：${(createDb.error || `code=${createDb.code}`).slice(-800)}`);
+  setStage('embedded-db-ready');
+}
+
 async function bootstrapMesApi() {
   if (EXTERNAL_API) {
     setStage('external-api');
@@ -219,6 +314,13 @@ async function bootstrapMesApi() {
     fs.mkdirSync(path.dirname(process.env.HUB_STATE_FILE || path.join(ROOT, 'data/state.json')), { recursive: true });
   } catch (err) {
     record(`mkdir data dirs failed: ${err?.message ?? err}`);
+  }
+  if (process.env.EMBEDDED_DB === 'true') {
+    // 平台沙箱以单容器方式启动 app 服务：MySQL 兼容库直接内嵌在本容器（数据落 ./data/mysql）
+    if (!process.env.DATABASE_URL || !process.env.DATABASE_URL.includes('@127.0.0.1')) {
+      process.env.DATABASE_URL = 'mysql://root@127.0.0.1:3306/mes_v05';
+    }
+    await startEmbeddedMariaDb();
   }
   setStage('db-probe');
   bootstrapState.net = await inspectDatabaseTargets();
@@ -397,12 +499,17 @@ const server = http.createServer((req, res) => {
 server.listen(PORT, HOST, () => {
   log(`gateway listening on http://${HOST}:${PORT}`);
   spawnAdapter();
-  void bootstrapMesApi();
+  void bootstrapMesApi().catch((err) => {
+    const message = err instanceof Error ? err.message : String(err);
+    setStage('bootstrap-failed', { lastError: message.slice(-1600) });
+    record(`bootstrap failed: ${message}`);
+    log(`bootstrap failed: ${message}`);
+  });
 });
 
 function stopChildren() {
   shutdown = true;
-  for (const child of [apiChild, adapterChild]) {
+  for (const child of [apiChild, adapterChild, mariadbChild]) {
     if (child && !child.killed) {
       try {
         child.kill('SIGTERM');
