@@ -18,6 +18,8 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import net from 'node:net';
+import dns from 'node:dns/promises';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -166,6 +168,45 @@ function spawnApi() {
   });
 }
 
+async function probeTcp(host, port) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host, port });
+    const done = (value) => {
+      socket.removeAllListeners();
+      socket.destroy();
+      resolve(value);
+    };
+    socket.setTimeout(2500, () => done('timeout'));
+    socket.once('connect', () => done('ok'));
+    socket.once('error', (err) => done(err?.code || err?.message || 'error'));
+  });
+}
+
+async function inspectDatabaseTargets() {
+  let parsed;
+  try {
+    parsed = new URL(process.env.DATABASE_URL || '');
+  } catch {
+    return { error: 'DATABASE_URL 未配置或格式非法', candidates: [] };
+  }
+  const port = Number(parsed.port || 3306);
+  const systemId = (process.env.HUB_SYSTEM_ID || 'uw-pack-mes').trim();
+  const hosts = [...new Set([parsed.hostname, `${systemId}-mysql`, 'mysql', '127.0.0.1'].filter(Boolean))];
+  const candidates = [];
+  for (const host of hosts) {
+    let lookup;
+    try {
+      lookup = await dns.lookup(host, { all: true });
+    } catch (err) {
+      lookup = { error: err?.code || err?.message || 'lookup failed' };
+    }
+    const tcp = Array.isArray(lookup) ? await probeTcp(host, port) : null;
+    candidates.push({ host, port, lookup, tcp });
+  }
+  const reachable = candidates.find((c) => c.tcp === 'ok');
+  return { currentHost: parsed.hostname, candidates, reachableHost: reachable?.host ?? null };
+}
+
 async function bootstrapMesApi() {
   if (EXTERNAL_API) {
     setStage('external-api');
@@ -178,6 +219,19 @@ async function bootstrapMesApi() {
     fs.mkdirSync(path.dirname(process.env.HUB_STATE_FILE || path.join(ROOT, 'data/state.json')), { recursive: true });
   } catch (err) {
     record(`mkdir data dirs failed: ${err?.message ?? err}`);
+  }
+  setStage('db-probe');
+  bootstrapState.net = await inspectDatabaseTargets();
+  record(`db probe: ${JSON.stringify(bootstrapState.net)}`);
+  if (bootstrapState.net.reachableHost && bootstrapState.net.reachableHost !== bootstrapState.net.currentHost) {
+    try {
+      const fallbackUrl = new URL(process.env.DATABASE_URL);
+      fallbackUrl.hostname = bootstrapState.net.reachableHost;
+      process.env.DATABASE_URL = fallbackUrl.toString();
+      record(`DATABASE_URL host 切换为可达地址：${bootstrapState.net.reachableHost}`);
+    } catch (err) {
+      record(`DATABASE_URL fallback 失败：${err?.message ?? err}`);
+    }
   }
   setStage('migrate');
   const prismaBin = path.join(API_DIR, 'node_modules/.bin/prisma');
