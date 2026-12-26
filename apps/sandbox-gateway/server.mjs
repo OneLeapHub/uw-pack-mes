@@ -60,6 +60,48 @@ let adapterChild = null;
 /** @type {import('node:child_process').ChildProcess | null} */
 let apiChild = null;
 
+// 运行期诊断（/__diag，只暴露引导阶段与最近子进程日志，不含任何环境变量/凭证）
+const diagLines = [];
+const bootstrapState = {
+  stage: 'init',
+  attempts: 0,
+  lastError: '',
+  seeded: null,
+  apiStarts: 0,
+  apiPid: null,
+  updatedAt: new Date().toISOString(),
+};
+function record(line) {
+  const text = String(line ?? '').replace(/\s+$/, '');
+  if (!text) return;
+  diagLines.push(`${new Date().toISOString()} ${text}`);
+  if (diagLines.length > 120) diagLines.splice(0, diagLines.length - 120);
+}
+function setStage(stage, extra = {}) {
+  Object.assign(bootstrapState, { stage, ...extra, updatedAt: new Date().toISOString() });
+}
+
+function pipeLines(stream, onLine) {
+  if (!stream) return;
+  let buf = '';
+  stream.on('data', (chunk) => {
+    buf += chunk.toString();
+    let idx;
+    while ((idx = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, idx);
+      buf = buf.slice(idx + 1);
+      record(line);
+      onLine(line);
+    }
+  });
+  stream.on('end', () => {
+    if (buf.trim()) {
+      record(buf);
+      onLine(buf);
+    }
+  });
+}
+
 function spawnAdapter() {
   adapterChild = spawn(process.execPath, [path.join(ROOT, 'apps/hub-adapter/server.mjs')], {
     cwd: ROOT,
@@ -81,14 +123,22 @@ function sleep(ms) {
 
 function runCommand(cmd, args, opts = {}) {
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, { stdio: 'inherit', ...opts });
+    let errText = '';
+    const child = spawn(cmd, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] });
+    pipeLines(child.stdout, (line) => console.log(LOG_PREFIX, line));
+    pipeLines(child.stderr, (line) => {
+      errText = `${errText}\n${line}`.trim().slice(-2000);
+      console.error(LOG_PREFIX, line);
+    });
     child.on('error', (err) => resolve({ code: -1, error: err.message }));
-    child.on('exit', (code) => resolve({ code: code ?? -1 }));
+    child.on('close', (code) => resolve({ code: code ?? -1, error: errText || undefined }));
   });
 }
 
 function spawnApi() {
   if (shutdown) return;
+  bootstrapState.apiStarts += 1;
+  setStage('api-spawn');
   apiChild = spawn(process.execPath, [path.join(API_DIR, 'dist/main.js')], {
     cwd: API_DIR,
     env: {
@@ -99,11 +149,17 @@ function spawnApi() {
       STORAGE_DIR: process.env.STORAGE_DIR || path.join(ROOT, 'data/storage'),
       APP_FAKE_NOW: process.env.APP_FAKE_NOW || '2026-12-15T09:00:00+08:00',
     },
-    stdio: 'inherit',
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
+  bootstrapState.apiPid = apiChild.pid ?? null;
+  pipeLines(apiChild.stdout, (line) => console.log('[mes-api]', line));
+  pipeLines(apiChild.stderr, (line) => console.error('[mes-api]', line));
+  apiChild.on('error', (err) => setStage('api-spawn-error', { lastError: err.message }));
   apiChild.on('exit', (code, signal) => {
     apiChild = null;
+    bootstrapState.apiPid = null;
     if (!shutdown) {
+      setStage('api-exited', { lastError: `api exit code=${code} signal=${signal}` });
       log(`MES API 退出 code=${code} signal=${signal}，3 秒后重启`);
       setTimeout(spawnApi, 3000);
     }
@@ -112,12 +168,23 @@ function spawnApi() {
 
 async function bootstrapMesApi() {
   if (EXTERNAL_API) {
+    setStage('external-api');
     log(`外部 MES API 模式：/api/v1 → 127.0.0.1:${API_PORT}`);
     return;
   }
+  // 兜底创建数据目录（compose 绑定挂载 ./data 会覆盖镜像内已建目录）
+  try {
+    fs.mkdirSync(process.env.STORAGE_DIR || path.join(ROOT, 'data/storage'), { recursive: true });
+    fs.mkdirSync(path.dirname(process.env.HUB_STATE_FILE || path.join(ROOT, 'data/state.json')), { recursive: true });
+  } catch (err) {
+    record(`mkdir data dirs failed: ${err?.message ?? err}`);
+  }
+  setStage('migrate');
   const prismaBin = path.join(API_DIR, 'node_modules/.bin/prisma');
   let migrated = false;
   for (let attempt = 1; attempt <= 45 && !shutdown; attempt += 1) {
+    bootstrapState.attempts = attempt;
+    bootstrapState.updatedAt = new Date().toISOString();
     const r = await runCommand(prismaBin, ['migrate', 'deploy', '--schema', 'prisma/schema.prisma'], {
       cwd: API_DIR,
       env: process.env,
@@ -126,13 +193,18 @@ async function bootstrapMesApi() {
       migrated = true;
       break;
     }
+    setStage('migrate-retry', { lastError: (r.error || `exit code=${r.code}`).slice(-1600) });
     log(`等待 MySQL / prisma migrate deploy（第 ${attempt}/45 次，code=${r.code ?? 'err'}）`);
     await sleep(2000);
   }
   if (!migrated) {
+    setStage('migrate-failed', {
+      lastError: bootstrapState.lastError || 'prisma migrate deploy failed',
+    });
     log('数据库迁移未成功：MES API 暂不启动（网关与 hub-adapter 仍可用）');
     return;
   }
+  setStage('seed');
   const seeded = await runCommand(
     process.execPath,
     [path.join(API_DIR, 'scripts/seed-if-empty.mjs')],
@@ -141,7 +213,12 @@ async function bootstrapMesApi() {
       env: { ...process.env, ALLOW_DEMO_SEED: process.env.ALLOW_DEMO_SEED || 'true' },
     },
   );
-  if (seeded.code !== 0) log(`演示种子检查失败 code=${seeded.code ?? 'err'}（继续启动 API，由 /api/v1/health 反映数据库状态）`);
+  if (seeded.code !== 0) {
+    bootstrapState.seeded = `failed code=${seeded.code}`;
+    log(`演示种子检查失败 code=${seeded.code ?? 'err'}（继续启动 API，由 /api/v1/health 反映数据库状态）`);
+  } else {
+    bootstrapState.seeded = 'ok';
+  }
   spawnApi();
 }
 
@@ -240,6 +317,10 @@ const server = http.createServer((req, res) => {
     const body = '{"ok":true}';
     res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(body), 'cache-control': 'no-store' });
     res.end(req.method === 'HEAD' ? undefined : body);
+    return;
+  }
+  if (urlPath === '/__diag') {
+    writeJson(res, 200, { ...bootstrapState, lines: diagLines.slice(-80) });
     return;
   }
   if (urlPath === '/integrations' || urlPath.startsWith('/integrations/') || urlPath.startsWith('/api/hub/')) {

@@ -8,8 +8,10 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 RUN corepack enable && corepack prepare pnpm@9.15.4 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
-COPY apps ./apps
+COPY apps/api/package.json ./apps/api/package.json
+COPY apps/web/package.json ./apps/web/package.json
 RUN pnpm install --frozen-lockfile
+COPY apps ./apps
 RUN pnpm --filter @mes-v05/api prisma:generate \
   && pnpm --filter @mes-v05/api build \
   && pnpm --filter @mes-v05/web build
