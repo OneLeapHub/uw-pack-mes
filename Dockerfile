@@ -35,7 +35,6 @@ ENV NODE_ENV=production \
     DATABASE_URL=mysql://root@127.0.0.1:3306/mes_v05 \
     AUTH_MODE=mock \
     ALLOW_DEMO_SEED=true \
-    APP_FAKE_NOW=2026-12-15T09:00:00+08:00 \
     STORAGE_DIR=/app/data/storage \
     HUB_STATE_FILE=/app/data/state.json
 

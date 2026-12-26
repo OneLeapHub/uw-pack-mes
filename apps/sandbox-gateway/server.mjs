@@ -153,7 +153,8 @@ function spawnApi() {
       AUTH_MODE: process.env.AUTH_MODE || 'mock',
       COOKIE_SECURE: process.env.COOKIE_SECURE || 'false',
       STORAGE_DIR: process.env.STORAGE_DIR || path.join(ROOT, 'data/storage'),
-      APP_FAKE_NOW: process.env.APP_FAKE_NOW || '2026-12-15T09:00:00+08:00',
+      // 默认跟随系统实时北京时间；不注入固定演示时钟，仅显式传入 APP_FAKE_NOW 时生效（自动化测试用）
+      ...(process.env.APP_FAKE_NOW?.trim() ? { APP_FAKE_NOW: process.env.APP_FAKE_NOW.trim() } : {}),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 
 /**
- * 统一业务时钟（Asia/Shanghai）。
- * - 正常：使用系统真实时间
- * - 自动化测试/演示：通过 APP_FAKE_NOW 固定业务时间（ISO 8601）
+ * 统一业务时钟（Asia/Shanghai，北京时间）。
+ * - 默认：使用系统真实时间（实时北京时间，不固定演示时钟）
+ * - 自动化测试/固定演示：仅当显式设置 APP_FAKE_NOW 时固定业务时间（ISO 8601）
  */
 @Injectable()
 export class ClockService {

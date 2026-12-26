@@ -21,7 +21,8 @@ services:
       # MES 沙箱演示：AUTH_MODE=mock 允许演示账号；由前端 #ticket= 桥接 Hub 映射角色到演示账号
       AUTH_MODE: mock
       ALLOW_DEMO_SEED: "true"
-      APP_FAKE_NOW: "2026-12-15T09:00:00+08:00"
+      # 留空 = 使用系统实时北京时间（Asia/Shanghai）；仅自动化测试/固定演示才显式传 APP_FAKE_NOW
+      APP_FAKE_NOW: ""
       COOKIE_NAME: mes_v05_sid
       COOKIE_SECURE: "false"
       SESSION_TTL_HOURS: "12"
