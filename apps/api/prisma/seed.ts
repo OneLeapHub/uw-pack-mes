@@ -39,7 +39,7 @@ async function main(): Promise<void> {
     prisma.firstArticleInspection, prisma.defectReport, prisma.workReportReturnLog,
     prisma.workReportEditLog, prisma.workReportDefectLine, prisma.workReportHourly, prisma.workReport,
     prisma.attendanceSegment, prisma.attendanceShift, prisma.taskLog, prisma.productionTask,
-    prisma.scheduleLog, prisma.productionSchedule, prisma.kingdeeSyncRun, prisma.kingdeeOrderCache,
+    prisma.scheduleLog, prisma.productionSchedule, prisma.kingdeeSyncRun, prisma.kingdeeOrderCache, prisma.kingdeeWorkOrderCache,
     prisma.smallProcessRecent, prisma.exceptionCode, prisma.defectCode, prisma.warehouse,
     prisma.machineLine, prisma.processProduct, prisma.process, prisma.product,
     prisma.sysSession, prisma.sysUser, prisma.workshop,

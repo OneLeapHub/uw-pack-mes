@@ -252,3 +252,187 @@ export function downloadXlsx(filename: string, sheets: XlsxSheet[]): void {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+// ---------- 纯前端 XLSX 读取（无第三方依赖，支持标准压缩 XLSX 与本地模板） ----------
+
+interface ZipEntry {
+  name: string;
+  method: number;
+  compSize: number;
+  localOffset: number;
+}
+
+function xmlDecode(s: string): string {
+  return s
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(parseInt(d, 10)))
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function readZipEntries(buf: Uint8Array): ZipEntry[] {
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let eocd = -1;
+  const minPos = Math.max(0, buf.length - 65557);
+  for (let i = buf.length - 22; i >= minPos; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error('文件不是有效的 XLSX（ZIP 结构缺失）');
+  const count = view.getUint16(eocd + 10, true);
+  let pos = view.getUint32(eocd + 16, true);
+  const dec = new TextDecoder('utf-8');
+  const entries: ZipEntry[] = [];
+  for (let i = 0; i < count; i++) {
+    if (view.getUint32(pos, true) !== 0x02014b50) throw new Error('XLSX 压缩目录损坏');
+    const method = view.getUint16(pos + 10, true);
+    const compSize = view.getUint32(pos + 20, true);
+    const nameLen = view.getUint16(pos + 28, true);
+    const extraLen = view.getUint16(pos + 30, true);
+    const commentLen = view.getUint16(pos + 32, true);
+    const localOffset = view.getUint32(pos + 42, true);
+    const name = dec.decode(buf.subarray(pos + 46, pos + 46 + nameLen));
+    entries.push({ name, method, compSize, localOffset });
+    pos += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+
+async function inflateRawBytes(data: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('当前浏览器不支持解压 XLSX，请使用新版 Chrome 或 Edge 浏览器');
+  }
+  const stream = new Blob([data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer])
+    .stream()
+    .pipeThrough(new DecompressionStream('deflate-raw'));
+  const out = await new Response(stream).arrayBuffer();
+  return new Uint8Array(out);
+}
+
+async function readZipText(buf: Uint8Array, entry: ZipEntry): Promise<string> {
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const p = entry.localOffset;
+  if (view.getUint32(p, true) !== 0x04034b50) throw new Error('XLSX 文件条目损坏');
+  const nameLen = view.getUint16(p + 26, true);
+  const extraLen = view.getUint16(p + 28, true);
+  const start = p + 30 + nameLen + extraLen;
+  const raw = buf.subarray(start, start + entry.compSize);
+  let bytes: Uint8Array;
+  if (entry.method === 0) bytes = raw;
+  else if (entry.method === 8) bytes = await inflateRawBytes(raw);
+  else throw new Error(`XLSX 使用了不支持的压缩方式（${entry.method}）`);
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+function parseSharedStrings(xml: string): string[] {
+  const out: string[] = [];
+  const siRe = /<(?:[A-Za-z_][\w.-]*:)?si\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z_][\w.-]*:)?si>/g;
+  const tRe = /<(?:[A-Za-z_][\w.-]*:)?t\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z_][\w.-]*:)?t>/g;
+  let m: RegExpExecArray | null;
+  while ((m = siRe.exec(xml))) {
+    const body = m[1].replace(/<(?:[A-Za-z_][\w.-]*:)?rPh\b[\s\S]*?<\/(?:[A-Za-z_][\w.-]*:)?rPh>/g, '');
+    let text = '';
+    let tm: RegExpExecArray | null;
+    while ((tm = tRe.exec(body))) text += xmlDecode(tm[1]);
+    out.push(text);
+  }
+  return out;
+}
+
+function colIndexFromRef(ref: string): number {
+  const letters = (ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase();
+  let n = 0;
+  for (let i = 0; i < letters.length; i++) n = n * 26 + (letters.charCodeAt(i) - 64);
+  return Math.max(0, n - 1);
+}
+
+function parseSheetRows(xml: string, shared: string[]): string[][] {
+  const rows: string[][] = [];
+  const rowRe = /<(?:[A-Za-z_][\w.-]*:)?row\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z_][\w.-]*:)?row>/g;
+  const cellRe = /<(?:[A-Za-z_][\w.-]*:)?c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:[A-Za-z_][\w.-]*:)?c>)/g;
+  const vRe = /<(?:[A-Za-z_][\w.-]*:)?v\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z_][\w.-]*:)?v>/;
+  const tRe = /<(?:[A-Za-z_][\w.-]*:)?t\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z_][\w.-]*:)?t>/g;
+  let rm: RegExpExecArray | null;
+  while ((rm = rowRe.exec(xml))) {
+    const cells: string[] = [];
+    let autoCol = 0;
+    let cm: RegExpExecArray | null;
+    cellRe.lastIndex = 0;
+    while ((cm = cellRe.exec(rm[1]))) {
+      const attrs = cm[1] ?? '';
+      const body = cm[2] ?? '';
+      const ref = attrs.match(/\br="([^"]+)"/)?.[1] ?? '';
+      const col = ref ? colIndexFromRef(ref) : autoCol;
+      autoCol = col + 1;
+      const type = attrs.match(/\bt="([^"]+)"/)?.[1] ?? '';
+      let val = '';
+      if (type === 'inlineStr') {
+        let tm: RegExpExecArray | null;
+        while ((tm = tRe.exec(body))) val += xmlDecode(tm[1]);
+      } else {
+        const vm = body.match(vRe);
+        const raw = vm ? xmlDecode(vm[1]) : '';
+        if (type === 's') {
+          const idx = Number(raw);
+          val = Number.isInteger(idx) && idx >= 0 ? shared[idx] ?? '' : '';
+        } else if (type === 'b') {
+          val = raw === '1' ? 'TRUE' : raw === '0' ? 'FALSE' : raw;
+        } else {
+          val = raw;
+        }
+      }
+      while (cells.length < col) cells.push('');
+      cells[col] = val;
+    }
+    rows.push(cells);
+  }
+  return rows;
+}
+
+function resolveFirstSheetPath(files: Map<string, ZipEntry>, texts: Map<string, string>): string {
+  const workbook = texts.get('xl/workbook.xml') ?? '';
+  const rels = texts.get('xl/_rels/workbook.xml.rels') ?? '';
+  const sheetTag = workbook.match(/<(?:[A-Za-z_][\w.-]*:)?sheet\b[^>]*>/);
+  const rid = sheetTag?.[0].match(/\br:id="([^"]+)"/)?.[1] ?? sheetTag?.[0].match(/\bid="([^"]+)"/)?.[1] ?? '';
+  if (rid) {
+    const relRe = /<(?:[A-Za-z_][\w.-]*:)?Relationship\b[^>]*>/g;
+    let m: RegExpExecArray | null;
+    while ((m = relRe.exec(rels))) {
+      const id = m[0].match(/\bId="([^"]+)"/)?.[1];
+      if (id === rid) {
+        const target = m[0].match(/\bTarget="([^"]+)"/)?.[1] ?? '';
+        const normalized = target.replace(/^\/+/, '').replace(/^xl\//, '');
+        const p = normalized.startsWith('xl/') ? normalized : `xl/${normalized}`;
+        if (files.has(p)) return p;
+      }
+    }
+  }
+  const direct = files.get('xl/worksheets/sheet1.xml');
+  if (direct) return 'xl/worksheets/sheet1.xml';
+  const first = Array.from(files.keys()).find((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n));
+  if (!first) throw new Error('XLSX 中未找到工作表');
+  return first;
+}
+
+/** 解析 XLSX 第一个工作表为二维字符串数组（空行也保留） */
+export async function parseXlsxFirstSheet(input: ArrayBuffer | Uint8Array): Promise<string[][]> {
+  const buf = input instanceof Uint8Array ? input : new Uint8Array(input);
+  if (buf.length < 22) throw new Error('文件为空或不是有效的 XLSX');
+  const entries = readZipEntries(buf);
+  const files = new Map(entries.map((e) => [e.name, e]));
+  const needed = new Set<string>();
+  for (const n of ['xl/workbook.xml', 'xl/_rels/workbook.xml.rels', 'xl/sharedStrings.xml']) {
+    if (files.has(n)) needed.add(n);
+  }
+  const texts = new Map<string, string>();
+  for (const n of needed) texts.set(n, await readZipText(buf, files.get(n)!));
+  const sheetPath = resolveFirstSheetPath(files, texts);
+  const sheetXml = texts.get(sheetPath) ?? (await readZipText(buf, files.get(sheetPath)!));
+  const shared = texts.has('xl/sharedStrings.xml') ? parseSharedStrings(texts.get('xl/sharedStrings.xml') ?? '') : [];
+  return parseSheetRows(sheetXml, shared);
+}

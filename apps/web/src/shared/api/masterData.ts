@@ -111,6 +111,134 @@ export interface MasterChangeLog {
   createdAt: string;
 }
 
+export interface OperationLogRow {
+  id: string;
+  userId: string | null;
+  userName: string;
+  roleCode: string | null;
+  roleLabel: string;
+  workshopCode: string | null;
+  module: string;
+  moduleLabel: string;
+  action: string;
+  actionLabel: string;
+  entityType: string | null;
+  entityTypeLabel: string;
+  entityId: string | null;
+  entityNo: string | null;
+  summary: string | null;
+  detail: unknown;
+  result: string;
+  resultLabel: string;
+  createdAt: string;
+}
+
+export interface KingdeeSyncRun {
+  id: string;
+  runNo: string;
+  triggerType: string;
+  triggerLabel: string;
+  resource: string;
+  resourceLabel: string;
+  status: string;
+  statusLabel: string;
+  totalCount: number;
+  successCount: number;
+  failedCount: number;
+  errorSummary: string | null;
+  errors: Record<string, unknown> | null;
+  startedAt: string;
+  finishedAt: string | null;
+  operatorId: string | null;
+  createdAt: string;
+}
+
+export interface KingdeeWorkOrderRow {
+  id: string;
+  billNo: string;
+  rowId: string;
+  bizDate: string | null;
+  materialCode: string;
+  materialName: string;
+  spec: string | null;
+  unit: string;
+  workshopName: string;
+  workshopCode: string | null;
+  plannedQty: number;
+  completedQty: number;
+  docStatus: string;
+  docStatusLabel: string;
+  bizStatus: string | null;
+  bizStatusLabel: string;
+  dueDate: string | null;
+  planStartAt: string | null;
+  planFinishAt: string | null;
+  saleOrderNo: string | null;
+  srcBillNo: string | null;
+  modifyDate: string | null;
+  syncedAt: string;
+}
+
+export interface KingdeeWorkOrderList {
+  total: number;
+  page: number;
+  pageSize: number;
+  list: KingdeeWorkOrderRow[];
+  summary: {
+    totalAll: number;
+    totalMes: number;
+    bills: number;
+    latestSyncedAt: string | null;
+    workshops: { name: string; count: number }[];
+    statuses: { code: string; label: string; count: number }[];
+  };
+}
+
+export interface KingdeeSyncStatus {
+  mode: 'hub' | 'mock';
+  hubConfigured: boolean;
+  autoSyncEnabled: boolean;
+  intervalSeconds: number;
+  running: boolean;
+  lastRun: KingdeeSyncRun | null;
+  lastSyncedAt: string | null;
+  stats: {
+    workOrderLines: number;
+    workOrderBills: number;
+    mesLines: number;
+    kingdeeProducts: number;
+  };
+  runs: KingdeeSyncRun[];
+}
+
+export interface AdminOverview {
+  now: string;
+  bizDate: string;
+  counts: {
+    products: { total: number; enabled: number; kingdee: number };
+    processes: { total: number; enabled: number };
+    machines: { total: number; enabled: number };
+    warehouses: { total: number; enabled: number; realEnabled: number };
+    defects: { total: number; enabled: number };
+    exceptions: { total: number; enabled: number };
+    users: { total: number; enabled: number };
+    changeLogs: number;
+    operationLogs: number;
+  };
+  kingdee: {
+    mode: 'hub' | 'mock';
+    autoSyncEnabled: boolean;
+    intervalSeconds: number;
+    running: boolean;
+    lastRun: KingdeeSyncRun | null;
+    lastSyncedAt: string | null;
+    stats: KingdeeSyncStatus['stats'];
+    recentRuns: KingdeeSyncRun[];
+  };
+  recentChanges: MasterChangeLog[];
+  recentOperations: OperationLogRow[];
+}
+
 export interface Paged<T> {
   total: number;
   page: number;
@@ -154,6 +282,10 @@ export const masterDataApi = {
     http.patch<T>(`/master-data/${resource}/${id}`, body),
   enable: (resource: MasterResource, id: string) => http.post<void>(`/master-data/${resource}/${id}/enable`),
   disable: (resource: MasterResource, id: string) => http.post<void>(`/master-data/${resource}/${id}/disable`),
+  remove: (resource: MasterResource, id: string) => http.delete<{ ok: boolean; id: string }>(`/master-data/${resource}/${id}`),
+  overview: () => http.get<AdminOverview>('/master-data/overview'),
+  operationLogs: (params: { module?: string; query?: string; page?: number; pageSize?: number } = {}) =>
+    http.get<Paged<OperationLogRow>>(`/master-data/operation-logs${qs(params)}`),
   changeLogs: (params: { entityType?: string; query?: string; page?: number; pageSize?: number }) =>
     http.get<Paged<MasterChangeLog>>(`/master-data/change-logs${qs(params)}`),
   exportChangeLogs: (params: { entityType?: string; query?: string }) =>
@@ -171,4 +303,14 @@ export const masterDataApi = {
   updateUser: (id: string, body: UserPayload) => http.patch<SysUser>(`/master-data/users/${id}`, body),
   enableUser: (id: string) => http.post<void>(`/master-data/users/${id}/enable`),
   disableUser: (id: string) => http.post<void>(`/master-data/users/${id}/disable`),
+  removeUser: (id: string) => http.delete<{ ok: boolean; id: string }>(`/master-data/users/${id}`),
+};
+
+export const kingdeeAdminApi = {
+  workOrders: (
+    params: { query?: string; workshop?: string; status?: string; scope?: 'mes' | 'all'; page?: number; pageSize?: number } = {},
+  ) => http.get<KingdeeWorkOrderList>(`/kingdee/work-orders${qs(params)}`),
+  syncStatus: () => http.get<KingdeeSyncStatus>('/kingdee/sync-status'),
+  syncRuns: (limit = 30) => http.get<KingdeeSyncRun[]>(`/kingdee/sync-runs${qs({ limit })}`),
+  sync: () => http.post<KingdeeSyncRun>('/kingdee/sync'),
 };

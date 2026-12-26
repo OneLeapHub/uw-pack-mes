@@ -19,6 +19,7 @@ import {
   CreateUserDto,
   CreateWarehouseDto,
   KingdeeOrdersQueryDto,
+  OperationLogsQueryDto,
   UpdateDefectCodeDto,
   UpdateExceptionCodeDto,
   UpdateMachineDto,
@@ -29,6 +30,7 @@ import {
   USER_ROLE_CODES,
   WORKSHOP_CODES,
 } from './dto/master-data.dto';
+import { KingdeeSyncService } from './kingdee-sync.service';
 
 type Tx = Prisma.TransactionClient;
 
@@ -39,6 +41,118 @@ const ENTITY_LABEL: Record<string, string> = {
   warehouse: '仓库字典',
   defect_code: '不良代码',
   exception_code: '异常代码',
+  sys_user: '人员账号',
+  master_change_log: '主数据变更记录',
+  export_log: '导出日志',
+  kingdee_work_order_cache: '金蝶工单缓存',
+  production_schedule: '排产单',
+  production_task: '生产任务',
+  work_report: '报工记录',
+  defect_report: '次品单',
+  material_logistics: '物料物流',
+  rework_task: '返工任务',
+  exception_record: '异常记录',
+  return_order: '退货单',
+  attendance_shift: '考勤班次',
+  first_article_inspection: '首样检测',
+  wms_entry_batch: 'WMS 入库批次',
+};
+
+const MODULE_LABEL: Record<string, string> = {
+  'master-data': '主数据',
+  kingdee: '金蝶同步',
+  manager: '主管排产',
+  leader: '班组长',
+  worker: '员工',
+  quality: '品质',
+  warehouse: '仓储',
+  returns: '退货',
+  stats: '统计',
+  auth: '登录',
+};
+
+const ACTION_LABEL: Record<string, string> = {
+  create: '新增',
+  update: '修改',
+  delete: '删除',
+  enable: '启用',
+  disable: '停用',
+  sync: '同步',
+  import: '导入',
+  export_change_log: '导出变更记录',
+  export_log: '导出日志',
+  submit: '提交',
+  approve: '通过',
+  reject: '驳回',
+  withdraw: '撤回',
+  confirm: '确认',
+  void: '作废',
+  close: '关闭',
+  cancel: '取消',
+  assign: '派工',
+  complete: '完工',
+  // 排产 / 任务
+  schedule_create: '新建排产',
+  schedule_update: '修改排产',
+  schedule_delete: '删除排产',
+  schedule_issue: '下发排产',
+  schedule_withdraw: '撤回排产',
+  schedule_force_complete: '强制完工',
+  schedule_rebind: '后补绑工单',
+  receive_schedule: '接收排产',
+  dispatch_task: '派工',
+  withdraw_task: '撤回派工',
+  complete_schedule: '完工结单',
+  close_exception: '关闭异常',
+  // 员工 / 班组长
+  attendance_start: '出勤开始',
+  attendance_rest: '出勤休息',
+  attendance_resume: '出勤继续',
+  task_start: '开始任务',
+  task_finish: '结束任务',
+  hourly_save: '保存小时报工',
+  hourly_delete: '删除小时报工',
+  submit_total: '提交总报',
+  submit_report: '提交报工',
+  confirm_report: '确认报工',
+  review_report: '复核报工',
+  batch_review_reports: '批量复核报工',
+  leader_confirm: '班组长确认报工',
+  leader_return: '班组长退回报工',
+  return_report: '退回报工',
+  edit_report_qty: '修改报工数量',
+  reopen: '重开报工',
+  stats_review: '统计复核',
+  stats_return: '统计退回',
+  stats_edit_qty: '统计改数',
+  logistics_submit: '提交物料物流',
+  logistics_resubmit: '重提物料物流',
+  rework_start: '开始返工',
+  rework_finish: '完成返工',
+  // 品质 / 仓储 / 退货
+  defect_create: '登记次品',
+  defect_edit: '修改次品',
+  defect_withdraw: '撤下次品',
+  defect_resubmit: '重提次品',
+  defect_receive: '接收次品',
+  defect_return: '退回次品',
+  defect_repair: '判定返修',
+  defect_scrap: '判定报废',
+  inspection_create: '首样检测',
+  inspection_recheck: '首样复检',
+  warehouse_bulk_entered: '批量确认入库',
+  warehouse_confirm: '确认物料物流',
+  warehouse_reject: '驳回物料物流',
+  warehouse_void: '作废物料物流',
+  warehouse_generate_batch: '生成 WMS 批次',
+  warehouse_mark_entered: '标记已入 WMS',
+  warehouse_mark_difference: '标记差异',
+  create_return: '创建退货单',
+  confirm_return: '确认退货单',
+  withdraw_return: '撤回退货单',
+  reject_return: '驳回退货单',
+  assign_rework: '派返工任务',
+  cancel_rework: '取消返工派工',
 };
 
 export const ROLE_META: Array<{
@@ -54,7 +168,7 @@ export const ROLE_META: Array<{
   { roleCode: 'warehouse', label: '仓储员', terminal: 'PC / H5', scope: '全部车间', permissions: ['物流确认 / 驳回 / 作废', '退货确认与线下冲减', 'WMS 批次与导出', '8 仓只读核对'] },
   { roleCode: 'statistician', label: '统计员', terminal: '仅 PC', scope: '全部车间', permissions: ['报工复核 / 统计改数', '报工台账 / 车间考勤', '台账中心 / XLSX 导出', '异常关闭'] },
   { roleCode: 'manager', label: '主管', terminal: 'PC / H5', scope: '全部车间', permissions: ['工单池 / 排产单', '下发 / 撤回', '强制完工 / 补绑工单', '异常处理 / 金蝶刷新'] },
-  { roleCode: 'admin', label: '系统管理员', terminal: '仅 PC', scope: '全系统', permissions: ['产品 / 工序 / 机台 / 仓库字典', '不良代码 / 异常代码', '人员与角色权限', '变更记录查询与导出'] },
+  { roleCode: 'admin', label: '系统管理员', terminal: '仅 PC', scope: '全系统', permissions: ['系统概览 / 金蝶同步中心', '产品 / 工序 / 机台 / 仓库字典（增改删停）', '不良代码 / 异常代码', '金蝶工单查询 / XLSX 产品导入', '人员与角色权限', '变更记录 / 操作日志'] },
 ];
 
 const ROLE_LABELS: Record<string, string> = Object.fromEntries(ROLE_META.map((r) => [r.roleCode, r.label]));
@@ -89,6 +203,7 @@ export class MasterDataService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly clock: ClockService,
+    private readonly kingdeeSync: KingdeeSyncService,
   ) {}
 
   // ---------- 通用审计 ----------
@@ -1025,7 +1140,7 @@ export class MasterDataService {
     });
   }
 
-  // ---------- 金蝶缓存（只读 + mock 手动刷新） ----------
+  // ---------- 金蝶缓存（只读，供主管工单池） ----------
   async listKingdeeOrders(query?: string): Promise<unknown[]> {
     const where: Prisma.KingdeeOrderCacheWhereInput = {};
     if (query?.trim()) {
@@ -1035,35 +1150,447 @@ export class MasterDataService {
     return this.prisma.kingdeeOrderCache.findMany({ where, orderBy: [{ dueDate: 'asc' }, { orderNo: 'asc' }] });
   }
 
-  async listKingdeeSyncRuns(): Promise<unknown[]> {
-    return this.prisma.kingdeeSyncRun.findMany({ orderBy: { createdAt: 'desc' }, take: 20 });
+  // ---------- 删除（仅未引用记录可物理删除，已引用引导停用） ----------
+  async deleteProduct(idRaw: string, user: AuthUser): Promise<Record<string, unknown>> {
+    const id = bigId(idRaw, '产品');
+    return this.prisma.$transaction(async (tx) => {
+      const old = await tx.product.findUnique({ where: { id } });
+      if (!old) throw new NotFoundException('产品不存在');
+      const [schedules, tasks, logistics, returns, reworks] = await Promise.all([
+        tx.productionSchedule.count({ where: { productId: id } }),
+        tx.productionTask.count({ where: { productId: id } }),
+        tx.materialLogistics.count({ where: { productId: id } }),
+        tx.returnOrder.count({ where: { productId: id } }),
+        tx.reworkTask.count({ where: { productId: id } }),
+      ]);
+      if (schedules + tasks + logistics + returns + reworks > 0) {
+        throw new ConflictException('该产品已被排产/任务/物流/退货/返工记录引用，不能删除，只能停用');
+      }
+      if (old.enabled) {
+        const others = await tx.product.count({ where: { enabled: true, id: { not: id } } });
+        if (others === 0) throw new ConflictException('至少保留 1 个启用的产品');
+      }
+      const linkCount = await tx.processProduct.count({ where: { productId: id } });
+      await tx.processProduct.deleteMany({ where: { productId: id } });
+      await tx.product.delete({ where: { id } });
+      const summary = `删除产品 ${old.materialCode} ${old.name}${linkCount ? `（同步移除 ${linkCount} 条工序适用产品关联）` : ''}`;
+      await this.changeLog(tx, user, {
+        entityType: 'product',
+        entityId: old.id,
+        entityNo: old.materialCode,
+        entityName: old.name,
+        workshopCode: null,
+        action: 'delete',
+        changes: {
+          materialCode: { from: old.materialCode, to: null },
+          name: { from: old.name, to: null },
+          spec: { from: old.spec, to: null },
+          enabled: { from: old.enabled, to: null },
+        },
+        summary,
+      });
+      await this.audit(tx, user, 'delete', 'product', old.id, old.materialCode, summary, {
+        materialCode: old.materialCode,
+        name: old.name,
+        source: old.source,
+        removedProcessLinks: linkCount,
+      });
+      return { ok: true, id: old.id.toString() };
+    });
   }
 
-  async manualKingdeeSync(user: AuthUser): Promise<unknown> {
-    const now = this.clock.now();
-    const bizDate = this.clock.bizDate(now).replace(/-/g, '');
-    const dayStart = new Date(`${this.clock.bizDate(now)}T00:00:00+08:00`);
-    const seq = (await this.prisma.kingdeeSyncRun.count({ where: { createdAt: { gte: dayStart } } })) + 1;
-    const total = await this.prisma.kingdeeOrderCache.count();
+  async deleteProcess(idRaw: string, user: AuthUser): Promise<Record<string, unknown>> {
+    const id = bigId(idRaw, '工序');
     return this.prisma.$transaction(async (tx) => {
-      const run = await tx.kingdeeSyncRun.create({
-        data: {
-          runNo: `KS-${bizDate}-${String(seq).padStart(3, '0')}`,
-          triggerType: 'manual',
-          resource: 'order',
-          status: 'success',
-          totalCount: total,
-          successCount: total,
-          failedCount: 0,
-          errorSummary: process.env.KINGDEE_MODE === 'mock' ? 'mock 模式：未连接金蝶，仅刷新本地缓存批次' : null,
-          startedAt: now,
-          finishedAt: now,
-          operatorId: user.id,
-          createdAt: now,
+      const old = await tx.process.findUnique({ where: { id } });
+      if (!old) throw new NotFoundException('工序不存在');
+      const taskRefs = await tx.productionTask.count({ where: { processId: id } });
+      if (taskRefs > 0) throw new ConflictException('该工序已被生产任务引用，不能删除，只能停用');
+      if (old.enabled) {
+        const others = await tx.process.count({ where: { workshopCode: old.workshopCode, enabled: true, id: { not: id } } });
+        if (others === 0) throw new ConflictException('每个车间至少保留 1 个启用的工序');
+      }
+      const linkCount = await tx.processProduct.count({ where: { processId: id } });
+      await tx.processProduct.deleteMany({ where: { processId: id } });
+      await tx.process.delete({ where: { id } });
+      const summary = `删除工序 ${old.processCode} ${old.name}${linkCount ? `（同步移除 ${linkCount} 条适用产品关联）` : ''}`;
+      await this.changeLog(tx, user, {
+        entityType: 'process',
+        entityId: old.id,
+        entityNo: old.processCode,
+        entityName: old.name,
+        workshopCode: old.workshopCode,
+        action: 'delete',
+        changes: {
+          processCode: { from: old.processCode, to: null },
+          name: { from: old.name, to: null },
+          workshopCode: { from: old.workshopCode, to: null },
         },
+        summary,
       });
-      await this.audit(tx, user, 'sync', 'kingdee_order_cache', null, run.runNo, `手动刷新金蝶缓存（${run.status}）`);
-      return run;
+      await this.audit(tx, user, 'delete', 'process', old.id, old.processCode, summary, {
+        processCode: old.processCode,
+        name: old.name,
+        workshopCode: old.workshopCode,
+        removedProductLinks: linkCount,
+      });
+      return { ok: true, id: old.id.toString() };
     });
+  }
+
+  async deleteMachine(idRaw: string, user: AuthUser): Promise<Record<string, unknown>> {
+    const id = bigId(idRaw, '机台/线体');
+    return this.prisma.$transaction(async (tx) => {
+      const old = await tx.machineLine.findUnique({ where: { id } });
+      if (!old) throw new NotFoundException('机台/线体不存在');
+      const [processRefs, taskRefs] = await Promise.all([
+        tx.process.count({ where: { defaultMachineId: id } }),
+        tx.productionTask.count({ where: { machineLineId: id } }),
+      ]);
+      if (processRefs + taskRefs > 0) {
+        const parts: string[] = [];
+        if (processRefs) parts.push(`${processRefs} 道工序默认机台`);
+        if (taskRefs) parts.push(`${taskRefs} 条生产任务`);
+        throw new ConflictException(`该机台/线体已被${parts.join('、')}引用，不能删除，只能停用`);
+      }
+      if (old.enabled) {
+        const others = await tx.machineLine.count({ where: { workshopCode: old.workshopCode, enabled: true, id: { not: id } } });
+        if (others === 0) throw new ConflictException('每个车间至少保留 1 个启用的机台/线体');
+      }
+      await tx.machineLine.delete({ where: { id } });
+      const summary = `删除机台/线体 ${old.code} ${old.name}`;
+      await this.changeLog(tx, user, {
+        entityType: 'machine',
+        entityId: old.id,
+        entityNo: old.code,
+        entityName: old.name,
+        workshopCode: old.workshopCode,
+        action: 'delete',
+        changes: {
+          code: { from: old.code, to: null },
+          name: { from: old.name, to: null },
+          workshopCode: { from: old.workshopCode, to: null },
+          lineType: { from: old.lineType, to: null },
+        },
+        summary,
+      });
+      await this.audit(tx, user, 'delete', 'machine', old.id, old.code, summary, {
+        code: old.code,
+        name: old.name,
+        workshopCode: old.workshopCode,
+        lineType: old.lineType,
+      });
+      return { ok: true, id: old.id.toString() };
+    });
+  }
+
+  async deleteWarehouse(idRaw: string, user: AuthUser): Promise<Record<string, unknown>> {
+    const id = bigId(idRaw, '仓库');
+    return this.prisma.$transaction(async (tx) => {
+      const old = await tx.warehouse.findUnique({ where: { id } });
+      if (!old) throw new NotFoundException('仓库不存在');
+      const [logisticsRefs, wmsRefs] = await Promise.all([
+        tx.materialLogistics.count({ where: { OR: [{ fromWarehouseCode: old.code }, { toWarehouseCode: old.code }] } }),
+        tx.wmsEntryLine.count({ where: { OR: [{ fromWarehouseName: old.name }, { toWarehouseName: old.name }] } }),
+      ]);
+      if (logisticsRefs + wmsRefs > 0) {
+        throw new ConflictException('该仓库已被物流记录或 WMS 批次明细引用，不能删除，只能停用');
+      }
+      if (old.enabled && !old.isVirtual) {
+        const others = await tx.warehouse.count({ where: { enabled: true, isVirtual: false, id: { not: id } } });
+        if (others === 0) throw new ConflictException('至少保留 1 个启用的非虚拟仓库');
+      }
+      await tx.warehouse.delete({ where: { id } });
+      const summary = `删除仓库 ${old.code} ${old.name}`;
+      await this.changeLog(tx, user, {
+        entityType: 'warehouse',
+        entityId: old.id,
+        entityNo: old.code,
+        entityName: old.name,
+        workshopCode: null,
+        action: 'delete',
+        changes: {
+          code: { from: old.code, to: null },
+          name: { from: old.name, to: null },
+          type: { from: old.type, to: null },
+          isVirtual: { from: old.isVirtual, to: null },
+        },
+        summary,
+      });
+      await this.audit(tx, user, 'delete', 'warehouse', old.id, old.code, summary, {
+        code: old.code,
+        name: old.name,
+        type: old.type,
+        isVirtual: old.isVirtual,
+      });
+      return { ok: true, id: old.id.toString() };
+    });
+  }
+
+  async deleteDefectCode(idRaw: string, user: AuthUser): Promise<Record<string, unknown>> {
+    const id = bigId(idRaw, '不良代码');
+    return this.prisma.$transaction(async (tx) => {
+      const old = await tx.defectCode.findUnique({ where: { id } });
+      if (!old) throw new NotFoundException('不良代码不存在');
+      const [defectReports, reportLines, returns] = await Promise.all([
+        tx.defectReport.count({ where: { defectCodeId: id } }),
+        tx.workReportDefectLine.count({ where: { defectCodeId: id } }),
+        tx.returnOrder.count({ where: { defectCodeId: id } }),
+      ]);
+      if (defectReports + reportLines + returns > 0) {
+        throw new ConflictException('该不良代码已被次品登记/报工/退货单引用，不能删除，只能停用');
+      }
+      if (old.enabled) {
+        const others = await tx.defectCode.count({ where: { enabled: true, id: { not: id } } });
+        if (others === 0) throw new ConflictException('至少保留 1 个启用的不良代码');
+      }
+      await tx.defectCode.delete({ where: { id } });
+      const summary = `删除不良代码 ${old.code} ${old.name}`;
+      await this.changeLog(tx, user, {
+        entityType: 'defect_code',
+        entityId: old.id,
+        entityNo: old.code,
+        entityName: old.name,
+        workshopCode: null,
+        action: 'delete',
+        changes: {
+          code: { from: old.code, to: null },
+          name: { from: old.name, to: null },
+          type: { from: old.type, to: null },
+        },
+        summary,
+      });
+      await this.audit(tx, user, 'delete', 'defect_code', old.id, old.code, summary, {
+        code: old.code,
+        name: old.name,
+        type: old.type,
+      });
+      return { ok: true, id: old.id.toString() };
+    });
+  }
+
+  async deleteExceptionCode(idRaw: string, user: AuthUser): Promise<Record<string, unknown>> {
+    const id = bigId(idRaw, '异常代码');
+    return this.prisma.$transaction(async (tx) => {
+      const old = await tx.exceptionCode.findUnique({ where: { id } });
+      if (!old) throw new NotFoundException('异常代码不存在');
+      const exceptionRefs = await tx.exceptionRecord.count({ where: { exceptionCodeId: id } });
+      if (exceptionRefs > 0) throw new ConflictException('该异常代码已被异常单引用，不能删除，只能停用');
+      if (old.enabled) {
+        const others = await tx.exceptionCode.count({ where: { enabled: true, id: { not: id } } });
+        if (others === 0) throw new ConflictException('至少保留 1 个启用的异常代码');
+      }
+      await tx.exceptionCode.delete({ where: { id } });
+      const summary = `删除异常代码 ${old.code} ${old.name}`;
+      await this.changeLog(tx, user, {
+        entityType: 'exception_code',
+        entityId: old.id,
+        entityNo: old.code,
+        entityName: old.name,
+        workshopCode: null,
+        action: 'delete',
+        changes: {
+          code: { from: old.code, to: null },
+          name: { from: old.name, to: null },
+        },
+        summary,
+      });
+      await this.audit(tx, user, 'delete', 'exception_code', old.id, old.code, summary, {
+        code: old.code,
+        name: old.name,
+      });
+      return { ok: true, id: old.id.toString() };
+    });
+  }
+
+  async deleteUser(idRaw: string, user: AuthUser): Promise<Record<string, unknown>> {
+    const id = bigId(idRaw, '账号');
+    return this.prisma.$transaction(async (tx) => {
+      const old = await tx.sysUser.findUnique({ where: { id } });
+      if (!old) throw new NotFoundException('账号不存在');
+      if (id === user.id) throw new BadRequestException('不能删除当前登录账号');
+      if (old.roleCode === 'admin' && old.enabled) await this.ensureEnabledAdminRemains(tx, id);
+      const [
+        tasks,
+        workReports,
+        defectReports,
+        logistics,
+        attendance,
+        returns,
+        reworks,
+        exceptions,
+      ] = await Promise.all([
+        tx.productionTask.count({ where: { assigneeId: id } }),
+        tx.workReport.count({ where: { ownerUserId: id } }),
+        tx.defectReport.count({ where: { ownerUserId: id } }),
+        tx.materialLogistics.count({ where: { submitterId: id } }),
+        tx.attendanceShift.count({ where: { userId: id } }),
+        tx.returnOrder.count({ where: { createdBy: id } }),
+        tx.reworkTask.count({ where: { OR: [{ assigneeId: id }, { createdBy: id }] } }),
+        tx.exceptionRecord.count({ where: { OR: [{ markedBy: id }, { closedBy: id }] } }),
+      ]);
+      if (tasks + workReports + defectReports + logistics + attendance + returns + reworks + exceptions > 0) {
+        throw new ConflictException('该账号已有生产任务、报工、考勤或异常等业务记录，不能删除，只能停用');
+      }
+      await tx.sysSession.deleteMany({ where: { userId: id } });
+      await tx.sysUser.delete({ where: { id } });
+      await this.audit(
+        tx,
+        user,
+        'delete',
+        'sys_user',
+        old.id,
+        old.employeeNo,
+        `删除账号 ${old.employeeNo} ${old.name}（${ROLE_LABELS[old.roleCode] ?? old.roleCode}）`,
+        { employeeNo: old.employeeNo, name: old.name, roleCode: old.roleCode, workshopCode: old.workshopCode },
+      );
+      return { ok: true, id: old.id.toString() };
+    });
+  }
+
+  // ---------- 系统概览 / 操作日志 ----------
+  async overview(): Promise<Record<string, unknown>> {
+    const now = this.clock.now();
+    const [
+      productTotal, productEnabled, productKingdee,
+      processTotal, processEnabled,
+      machineTotal, machineEnabled,
+      warehouseTotal, warehouseEnabled, warehouseRealEnabled,
+      defectTotal, defectEnabled,
+      exceptionTotal, exceptionEnabled,
+      userTotal, userEnabled,
+      changeLogTotal, operationLogTotal,
+      recentChanges, recentOperations,
+      kingdeeRaw,
+    ] = await Promise.all([
+      this.prisma.product.count(),
+      this.prisma.product.count({ where: { enabled: true } }),
+      this.prisma.product.count({ where: { source: 'kingdee' } }),
+      this.prisma.process.count(),
+      this.prisma.process.count({ where: { enabled: true } }),
+      this.prisma.machineLine.count(),
+      this.prisma.machineLine.count({ where: { enabled: true } }),
+      this.prisma.warehouse.count(),
+      this.prisma.warehouse.count({ where: { enabled: true } }),
+      this.prisma.warehouse.count({ where: { enabled: true, isVirtual: false } }),
+      this.prisma.defectCode.count(),
+      this.prisma.defectCode.count({ where: { enabled: true } }),
+      this.prisma.exceptionCode.count(),
+      this.prisma.exceptionCode.count({ where: { enabled: true } }),
+      this.prisma.sysUser.count(),
+      this.prisma.sysUser.count({ where: { enabled: true } }),
+      this.prisma.masterChangeLog.count(),
+      this.prisma.operationLog.count(),
+      this.prisma.masterChangeLog.findMany({ orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 5 }),
+      this.prisma.operationLog.findMany({ orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 6 }),
+      this.kingdeeSync.getSyncStatus(),
+    ]);
+    const kd = kingdeeRaw as {
+      mode: string;
+      autoSyncEnabled: boolean;
+      intervalSeconds: number;
+      running: boolean;
+      lastRun: unknown;
+      lastSyncedAt: unknown;
+      stats: unknown;
+      runs?: unknown[];
+    };
+    return {
+      now,
+      bizDate: this.clock.bizDate(now),
+      counts: {
+        products: { total: productTotal, enabled: productEnabled, kingdee: productKingdee },
+        processes: { total: processTotal, enabled: processEnabled },
+        machines: { total: machineTotal, enabled: machineEnabled },
+        warehouses: { total: warehouseTotal, enabled: warehouseEnabled, realEnabled: warehouseRealEnabled },
+        defects: { total: defectTotal, enabled: defectEnabled },
+        exceptions: { total: exceptionTotal, enabled: exceptionEnabled },
+        users: { total: userTotal, enabled: userEnabled },
+        changeLogs: changeLogTotal,
+        operationLogs: operationLogTotal,
+      },
+      kingdee: {
+        mode: kd.mode,
+        autoSyncEnabled: kd.autoSyncEnabled,
+        intervalSeconds: kd.intervalSeconds,
+        running: kd.running,
+        lastRun: kd.lastRun,
+        lastSyncedAt: kd.lastSyncedAt,
+        stats: kd.stats,
+        recentRuns: (kd.runs ?? []).slice(0, 6),
+      },
+      recentChanges: recentChanges.map((l) => this.mapChangeLog(l)),
+      recentOperations: recentOperations.map((l) => this.mapOperationLog(l)),
+    };
+  }
+
+  async listOperationLogs(q: OperationLogsQueryDto): Promise<Record<string, unknown>> {
+    const page = Math.max(1, q.page ?? 1);
+    const pageSize = Math.min(100, Math.max(1, q.pageSize ?? 15));
+    const where: Prisma.OperationLogWhereInput = {};
+    if (q.module?.trim()) where.module = q.module.trim();
+    const kw = q.query?.trim();
+    if (kw) {
+      where.OR = [
+        { summary: { contains: kw } },
+        { entityNo: { contains: kw } },
+        { userName: { contains: kw } },
+        { action: { contains: kw } },
+      ];
+    }
+    const [total, rows] = await Promise.all([
+      this.prisma.operationLog.count({ where }),
+      this.prisma.operationLog.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+    ]);
+    return {
+      total,
+      page,
+      pageSize,
+      list: rows.map((r) => this.mapOperationLog(r)),
+    };
+  }
+
+  private mapOperationLog(log: {
+    id: bigint;
+    userId: bigint | null;
+    userName: string | null;
+    roleCode: string | null;
+    workshopCode: string | null;
+    module: string;
+    action: string;
+    entityType: string | null;
+    entityId: bigint | null;
+    entityNo: string | null;
+    summary: string | null;
+    detail: Prisma.JsonValue | null;
+    result: string;
+    createdAt: Date;
+  }): Record<string, unknown> {
+    return {
+      id: log.id.toString(),
+      userId: log.userId?.toString() ?? null,
+      userName: log.userName ?? '系统',
+      roleCode: log.roleCode,
+      roleLabel: log.roleCode ? ROLE_LABELS[log.roleCode] ?? log.roleCode : '系统',
+      workshopCode: log.workshopCode,
+      module: log.module,
+      moduleLabel: MODULE_LABEL[log.module] ?? log.module,
+      action: log.action,
+      actionLabel: ACTION_LABEL[log.action] ?? log.action,
+      entityType: log.entityType,
+      entityTypeLabel: log.entityType ? ENTITY_LABEL[log.entityType] ?? log.entityType : '',
+      entityId: log.entityId?.toString() ?? null,
+      entityNo: log.entityNo,
+      summary: log.summary,
+      detail: log.detail,
+      result: log.result,
+      resultLabel: log.result === 'success' ? '成功' : log.result === 'fail' || log.result === 'failed' ? '失败' : log.result,
+      createdAt: log.createdAt,
+    };
   }
 }

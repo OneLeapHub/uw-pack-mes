@@ -84,14 +84,17 @@
 
 .ad-table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:#fff}
 .ad-table{width:100%;border-collapse:collapse;font-size:13px;min-width:700px}
-.ad-panel[data-adm-panel="products"] .ad-table{min-width:1020px}
-.ad-panel[data-adm-panel="processes"] .ad-table{min-width:980px}
-.ad-panel[data-adm-panel="machines"] .ad-table{min-width:760px}
-.ad-panel[data-adm-panel="warehouses"] .ad-table{min-width:960px}
-.ad-panel[data-adm-panel="defects"] .ad-table{min-width:620px}
-.ad-panel[data-adm-panel="exceptions"] .ad-table{min-width:680px}
-.ad-panel[data-adm-panel="users"] .ad-table{min-width:980px}
+.ad-panel[data-adm-panel="products"] .ad-table{min-width:1090px}
+.ad-panel[data-adm-panel="processes"] .ad-table{min-width:1050px}
+.ad-panel[data-adm-panel="machines"] .ad-table{min-width:830px}
+.ad-panel[data-adm-panel="warehouses"] .ad-table{min-width:1030px}
+.ad-panel[data-adm-panel="defects"] .ad-table{min-width:690px}
+.ad-panel[data-adm-panel="exceptions"] .ad-table{min-width:750px}
+.ad-panel[data-adm-panel="users"] .ad-table{min-width:1060px}
 .ad-panel[data-adm-panel="logs"] .ad-table{min-width:1040px}
+.ad-panel[data-adm-panel="workorders"] .ad-table{min-width:1080px}
+.ad-panel[data-adm-panel="sync"] .ad-table{min-width:960px}
+.ad-panel[data-adm-panel="oplogs"] .ad-table{min-width:1020px}
 .ad-table thead th{position:sticky;top:0;z-index:1;text-align:left;background:#f5f7f3;color:#627066;font-size:11.5px;font-weight:700;letter-spacing:.02em;padding:10px 12px;border-bottom:1px solid #dfe6dd;white-space:nowrap}
 .ad-table th.ta-r,.ad-table td.ta-r{text-align:right}
 .ad-table tbody td{padding:11px 12px;border-top:1px solid #edf0eb;vertical-align:middle;color:#36433b;line-height:1.45}
@@ -116,6 +119,7 @@
 .ad-log-act{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;border:1px solid #dfe6dd;background:#f4f6f2;color:#526157}
 .ad-log-act.add{background:#e6f3ee;color:#0b5c4a;border-color:#c9e2d7}
 .ad-log-act.edit{background:#eef4fb;color:#315f8f;border-color:#d3e0ee}
+.ad-log-act.del{background:#fdeceb;color:#a53128;border-color:#f2cfcb}
 .ad-log-act.toggle{background:#fff4df;color:#8a5a09;border-color:#f0dcb5}
 .ad-log-act.import{background:#f1ecfb;color:#5b3c92;border-color:#ddd0f0}
 .ad-log-cell{display:flex;flex-direction:column;gap:4px;min-width:300px}

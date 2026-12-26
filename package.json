@@ -30,6 +30,7 @@
     "test:quality": "pnpm --filter @mes-v05/api test:quality",
     "test:returns": "pnpm --filter @mes-v05/api test:returns",
     "test:admin": "pnpm --filter @mes-v05/api test:admin",
+    "test:admin-plus": "pnpm --filter @mes-v05/api test:admin-plus",
     "test:e2e": "pnpm --filter @mes-v05/web test:e2e"
   }
 }

@@ -26,7 +26,7 @@ OUT_DIR = ROOT / "docs/05-API契约"
 SRC_SPEC = ROOT / "apps/api/src/modules/contract/openapi.json"
 
 VERSION = "0.5.0"
-TODAY = "2026-12-25"
+TODAY = "2026-12-26"
 
 ROLE_LABELS = {
     "worker": "员工",
@@ -520,11 +520,15 @@ add_meta("POST /manager/exceptions/:id/close", "关闭异常（存在未完成�
 
 # 金蝶
 add_meta("GET /kingdee/orders", "查询金蝶工单缓存", "工单缓存数组：`{ id, orderNo, materialCode, materialName, workshopCode, plannedQty, completedQty, remainingQty, orderStatus, dueDate, planStartAt, planFinishAt, rawPayload, syncedAt }`")
-add_meta("GET /kingdee/sync-runs", "查询最近 20 次金蝶同步记录", "同步记录数组：`{ id, runNo, triggerType, resource, status, totalCount, successCount, failedCount, errorSummary, errors, startedAt, finishedAt, operatorId, createdAt }`")
-add_meta("POST /kingdee/sync", "手动刷新金蝶缓存", "新建的同步记录对象（`{ runNo, triggerType, resource, status, totalCount, successCount, ... }`）", "`KINGDEE_MODE=mock` 时不连接金蝶，仅刷新本地缓存批次。")
+add_meta("GET /kingdee/work-orders", "分页查询金蝶工单明细缓存（管理员金蝶工单页）", "`{ total, page, pageSize, list, summary: { totalAll, totalMes, workshops[], statuses[] } }`；`list` 项含 `billNo/rowId/bizDate/materialCode/materialName/spec/unit/workshopName/workshopCode/plannedQty/completedQty/docStatus/docStatusLabel/bizStatus/bizStatusLabel/dueDate/saleOrderNo/syncedAt`。", "`scope=mes` 仅统计车间名称匹配 超声焊/超焊/焊接/板包装/板包 的明细；`scope=all` 返回全部金蝶工单明细。")
+add_meta("GET /kingdee/sync-status", "查询金蝶工单同步状态与调度配置（管理员同步中心）", "`{ mode, hubConfigured, autoSyncEnabled, intervalSeconds, running, lastSyncedAt, lastRun, runs[], stats: { workOrderLines, workOrderBills, mesLines, kingdeeProducts }, cursor }`", "`mode=hub` 表示已配置 HUB 凭据走集成中心，`mock` 表示无凭据本地演示；默认每 120 秒自动同步。")
+add_meta("GET /kingdee/sync-runs", "查询最近 N 次金蝶工单同步记录（默认 30，最大 200）", "同步记录数组（仅 `resource=work_order`）：`{ id, runNo, triggerType, triggerLabel, resource, status, statusLabel, totalCount, successCount, failedCount, errorSummary, errors, startedAt, finishedAt, operatorId, createdAt }`")
+add_meta("POST /kingdee/sync", "手动触发金蝶工单与物料同步（管理员/主管）", "新建并执行完成的同步记录对象（`{ runNo, triggerType, resource: 'work_order', status, totalCount, successCount, failedCount, ... }`）", "只读拉取金蝶工单明细并缓存，MES 相关车间物料合并进产品主数据；同一时刻仅一轮，进行中返回 409；`mock` 模式仅演示工单缓存，不写假产品。")
 
 # 主数据 / 管理员（不含 CRUD 自动生成的部分）
 add_meta("GET /master-data/bootstrap", "获取主数据启动包", "`{ workshops, products, processes, machines, warehouses, defectCodes, exceptionCodes }`", "任意已登录角色可读；前端主要用于页面初始化。")
+add_meta("GET /master-data/overview", "管理员系统概览", "`{ bizDate, counts: { products, processes, machines, warehouses, defects, exceptions, users, changeLogs, operationLogs }, kingdee: { mode, hubConfigured, autoSyncEnabled, intervalSeconds, running, lastSyncedAt, lastRun, recentRuns[], stats }, recentChanges[], recentOperations[] }`", "仅管理员 PC；前端默认每 20 秒静默轮询。")
+add_meta("GET /master-data/operation-logs", "分页查询操作日志（管理员）", "`{ total, page, pageSize, list }`；`list` 项含 `id/createdAt/userName/roleCode/roleLabel/workshopCode/module/moduleLabel/action/actionLabel/entityType/entityTypeLabel/entityNo/summary/result/resultLabel`", "支持按模块、关键词筛选；`result` 为 `success/fail`。")
 add_meta("GET /master-data/change-logs", "分页查询主数据变更记录（管理员）", "`{ total, page, pageSize, list }`", "`list` 项含 `entityType/entityId/entityNo/entityName/workshopCode/action/changes/summary/operatorId/operatorName/createdAt/entityTypeLabel`。")
 add_meta("GET /master-data/change-logs/export", "导出主数据变更记录数据（最多 10000 条，JSON）", "`{ total, list }`", "超过 10000 条返回 400；返回 JSON 供前端生成 XLSX，不是二进制流。")
 add_meta("POST /master-data/change-logs/export-log", "登记主数据变更记录导出日志", "`{ id }`")
@@ -534,6 +538,7 @@ add_meta("POST /master-data/users", "新增人员账号", "`UserProfile` 及扩�
 add_meta("PATCH /master-data/users/:id", "编辑人员账号", "更新后的用户对象")
 add_meta("POST /master-data/users/:id/enable", "启用人员账号", "更新后的用户对象")
 add_meta("POST /master-data/users/:id/disable", "停用人员账号", "更新后的用户对象")
+add_meta("DELETE /master-data/users/:id", "物理删除人员账号（仅未引用可删）", "`{ ok: true }`", "当前登录账号、最后一个启用管理员、有任务/报工/考勤/异常等业务记录账号返回 400/409 只能停用；成功删除同步清理其会话并写操作日志。")
 
 # 主数据通用 CRUD 元数据
 MD_RES = OrderedDict([
@@ -573,6 +578,7 @@ for res, cfg in MD_RES.items():
     add_meta(f"PATCH {base}/:id", f"编辑{label}", f"更新后的{label}对象")
     add_meta(f"POST {base}/:id/enable", f"启用{label}", f"更新后的{label}对象")
     add_meta(f"POST {base}/:id/disable", f"停用{label}", f"更新后的{label}对象")
+    add_meta(f"DELETE {base}/:id", f"物理删除{label}（仅未引用可删）", "`{ ok: true }`", f"未被业务单据引用且删除后仍有启用项时可物理删除并写主数据变更记录（action=delete）与操作日志；被引用或删除后无启用项返回 409 只能停用。")
 
 
 # ---------------------------------------------------------------------------
@@ -626,6 +632,23 @@ QUERIES["GET /master-data/users"] = [
 ]
 QUERIES["GET /kingdee/orders"] = [
     ("query", False, string("关键词"), "按工单号/物料编码/物料名称模糊查询"),
+]
+QUERIES["GET /kingdee/work-orders"] = [
+    ("query", False, string("关键词"), "按工单号/物料编码/产品名/销售单号模糊查询"),
+    ("workshop", False, string("车间名称"), "按车间名称精确筛选，如 `超声焊车间`"),
+    ("status", False, string("单据状态"), "按单据状态筛选：A=创建、B=审核中、C=已审核"),
+    ("scope", False, string("范围", enum=["mes", "all"], default="mes"), "`mes` 仅 MES 相关车间（默认），`all` 全部车间"),
+    ("page", False, integer("页码", minimum=1, default=1), "页码，默认 1"),
+    ("pageSize", False, integer("每页条数", minimum=1, maximum=100, default=20), "每页条数，默认 20，最大 100"),
+]
+QUERIES["GET /kingdee/sync-runs"] = [
+    ("limit", False, integer("条数", minimum=1, maximum=200, default=30), "返回最近 N 条工单同步批次，默认 30"),
+]
+QUERIES["GET /master-data/operation-logs"] = [
+    ("module", False, string("模块"), "模块筛选，如 `kingdee` / `master-data` / `manager` 等"),
+    ("query", False, string("关键词"), "按对象编号/摘要/操作人/动作模糊查询"),
+    ("page", False, integer("页码", minimum=1, default=1), "页码，默认 1"),
+    ("pageSize", False, integer("每页条数", minimum=1, maximum=100, default=20), "每页条数，默认 20，最大 100"),
 ]
 
 
@@ -711,7 +734,7 @@ def route_permission(key, prefix):
         raise RuntimeError(f"缺少接口元数据：{key}")
     # 从 controller 解析时按前缀/方法自动推断权限；这里与 controller 保持一致
     if prefix == "master-data":
-        if key.startswith(("GET /master-data/change-logs", "GET /master-data/roles", "GET /master-data/users")):
+        if key.startswith(("GET /master-data/overview", "GET /master-data/operation-logs", "GET /master-data/change-logs", "GET /master-data/roles", "GET /master-data/users")):
             return "roles", ["admin"]
         if key.startswith(("POST /master-data/", "PATCH /master-data/", "DELETE /master-data/")):
             return "roles", ["admin"]
@@ -719,6 +742,8 @@ def route_permission(key, prefix):
     if prefix == "kingdee":
         if key == "GET /kingdee/orders":
             return "roles", ["admin", "manager", "statistician"]
+        if key in ("GET /kingdee/work-orders", "GET /kingdee/sync-status"):
+            return "roles", ["admin"]
         return "roles", ["admin", "manager"]
     if prefix == "warehouse":
         if key == "GET /warehouse/overview":
@@ -902,7 +927,7 @@ def build_markdown(routes, spec):
     add = lines.append
     add("# MES v0.5 API 接口契约")
     add("")
-    add(f"> 版本：v{VERSION}（M12 基线） · 生成日期：{TODAY} · 路由数：{len(routes)}")
+    add(f"> 版本：v{VERSION}（管理员增强基线） · 生成日期：{TODAY} · 路由数：{len(routes)}")
     add(">")
     add("> 本文件由 `scripts/generate-api-contract.py` 从 controller/DTO 元数据生成；OpenAPI 文件见 `docs/05-API契约/openapi.json`，运行时可通过 `GET /api/v1/openapi.json` 获取。")
     add("")

@@ -305,8 +305,10 @@ def main():
         # ============ 9. 管理员 PC ============
         print("9) 管理员 PC")
         ctx, page = make_context(browser)
-        login(page, "pc.html", "系统管理员", "系统管理员", "/admin", '[data-adm-panel="products"]')
-        chk(page.locator("nav.ad-tabs .ad-tab").count() == 8, "管理员 PC 八个页签齐全")
+        login(page, "pc.html", "系统管理员", "系统管理员", "/admin", '[data-adm-panel="overview"]')
+        page.wait_for_selector(".ad-ov-card", timeout=8000)
+        chk(page.locator("nav.ad-tabs .ad-tab").count() == 12, "管理员 PC 十二个页签齐全")
+        chk(page.locator(".ad-ov-card").count() == 8, "管理员系统概览 8 张统计卡片")
         page.locator("nav.ad-tabs .ad-tab", has_text="异常代码").click()
         page.wait_for_selector('[data-adm-panel="exceptions"]', timeout=8000)
         chk(page.locator('[data-adm-panel="exceptions"] [data-adm-row]').count() == 5, "管理员异常代码列表 5 行")

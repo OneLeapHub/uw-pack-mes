@@ -1,4 +1,4 @@
-// MES v0.5 数据库 Schema（37 张表）
+// MES v0.5 数据库 Schema（38 张表：37 张业务基线表 + 1 张金蝶工单明细缓存表）
 // 口径来源：docs/00-v0.5新基线文档/05-MES-v0.5数据库表结构.md
 // 约定：BIGINT UNSIGNED 主键、VARCHAR 枚举 + CHECK（见 0001_init 迁移追加）、逻辑外键 + 索引、无 Prisma relation。
 
@@ -195,6 +195,40 @@ model KingdeeOrderCache {
   @@index([orderStatus, dueDate])
   @@index([materialCode, workshopCode])
   @@map("kingdee_order_cache")
+}
+
+model KingdeeWorkOrderCache {
+  id             BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  lineKey        String    @unique @map("line_key") @db.VarChar(128)
+  billNo         String    @map("bill_no") @db.VarChar(32)
+  rowId          String    @map("row_id") @db.VarChar(64)
+  bizDate        DateTime? @map("biz_date") @db.Date
+  materialCode   String    @map("material_code") @db.VarChar(64)
+  materialName   String    @map("material_name") @db.VarChar(128)
+  spec           String?   @db.VarChar(128)
+  unit           String    @default("件") @db.VarChar(16)
+  workshopName   String    @default("") @map("workshop_name") @db.VarChar(64)
+  workshopCode   String?   @map("workshop_code") @db.VarChar(32)
+  plannedQty     Int       @map("planned_qty") @db.UnsignedInt
+  completedQty   Int       @default(0) @map("completed_qty") @db.UnsignedInt
+  docStatus      String    @default("A") @map("doc_status") @db.VarChar(8)
+  bizStatus      String?   @map("biz_status") @db.VarChar(16)
+  dueDate        DateTime? @map("due_date") @db.Date
+  planStartAt    DateTime? @map("plan_start_at") @db.DateTime(3)
+  planFinishAt   DateTime? @map("plan_finish_at") @db.DateTime(3)
+  saleOrderNo    String?   @map("sale_order_no") @db.VarChar(64)
+  srcBillNo      String?   @map("src_bill_no") @db.VarChar(64)
+  modifyDate     DateTime? @map("modify_date") @db.DateTime(3)
+  kingdeeCreateAt DateTime? @map("kingdee_create_at") @db.DateTime(3)
+  rawPayload     Json?     @map("raw_payload")
+  syncedAt       DateTime  @map("synced_at") @db.DateTime(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([billNo])
+  @@index([materialCode])
+  @@index([workshopName, docStatus])
+  @@index([dueDate])
+  @@map("kingdee_work_order_cache")
 }
 
 model KingdeeSyncRun {

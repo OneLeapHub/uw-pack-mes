@@ -20,6 +20,7 @@
     "test:quality": "tsx test/quality-e2e.ts",
     "test:returns": "tsx test/returns-e2e.ts",
     "test:admin": "tsx test/admin-e2e.ts",
+    "test:admin-plus": "tsx test/admin-plus-e2e.ts",
     "kingdee:sync-hub": "tsx scripts/sync-kingdee-from-hub.ts"
   },
   "dependencies": {

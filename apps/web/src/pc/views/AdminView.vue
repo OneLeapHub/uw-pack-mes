@@ -1,13 +1,19 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import PcShell from '../components/PcShell.vue';
 import {
+  kingdeeAdminApi,
   masterDataApi,
+  type AdminOverview,
   type DefectCode,
   type ExceptionCode,
+  type KingdeeSyncRun,
+  type KingdeeSyncStatus,
+  type KingdeeWorkOrderList,
   type MachineLine,
   type MasterChangeLog,
   type MasterResource,
+  type OperationLogRow,
   type Process,
   type Product,
   type RoleMeta,
@@ -16,10 +22,29 @@ import {
 } from '@/shared/api/masterData';
 import { ApiError, http } from '@/shared/api/http';
 import { useSessionStore } from '@/shared/stores/session';
-import { downloadXlsx, safeFileName, safeSheetName, type XlsxSheet } from '@/shared/utils/xlsx';
+import {
+  downloadXlsx,
+  parseXlsxFirstSheet,
+  safeFileName,
+  safeSheetName,
+  type XlsxSheet,
+} from '@/shared/utils/xlsx';
 
-type TabKey = 'products' | 'processes' | 'machines' | 'warehouses' | 'defects' | 'exceptions' | 'users' | 'logs';
-type MaintainTab = Exclude<TabKey, 'logs' | 'users'>;
+type TabKey =
+  | 'overview'
+  | 'products'
+  | 'processes'
+  | 'machines'
+  | 'warehouses'
+  | 'defects'
+  | 'exceptions'
+  | 'workorders'
+  | 'sync'
+  | 'users'
+  | 'logs'
+  | 'oplogs';
+type MaintainTab = 'products' | 'processes' | 'machines' | 'warehouses' | 'defects' | 'exceptions';
+type DeleteTab = MaintainTab | 'users';
 type FilterState = { q: string; status: 'all' | 'on' | 'off'; ws: 'all' | 'CHAO_HAN' | 'BAN_BAO' };
 
 interface TabDef {
@@ -31,14 +56,18 @@ interface TabDef {
 }
 
 const TABS: TabDef[] = [
+  { key: 'overview', label: '系统概览', icon: '览', title: '系统概览', unit: '概览' },
   { key: 'products', label: '产品主数据', icon: '品', title: '产品主数据', unit: '产品' },
   { key: 'processes', label: '工序字典', icon: '序', title: '工序字典', unit: '工序' },
   { key: 'machines', label: '机台 / 线体', icon: '机', title: '机台 / 线体', unit: '机台 / 线体' },
   { key: 'warehouses', label: '仓库字典', icon: '仓', title: '仓库字典', unit: '仓库' },
   { key: 'defects', label: '不良代码', icon: '质', title: '不良代码', unit: '不良代码' },
   { key: 'exceptions', label: '异常代码', icon: '异', title: '异常代码', unit: '异常代码' },
+  { key: 'workorders', label: '金蝶工单', icon: '工', title: '金蝶工单', unit: '工单' },
+  { key: 'sync', label: '金蝶同步', icon: '同', title: '金蝶同步中心', unit: '同步批次' },
   { key: 'users', label: '人员权限', icon: '人', title: '人员权限', unit: '账号' },
   { key: 'logs', label: '变更记录', icon: '记', title: '变更记录', unit: '记录' },
+  { key: 'oplogs', label: '操作日志', icon: '审', title: '操作日志', unit: '日志' },
 ];
 
 const WS_OPTIONS = [
@@ -49,6 +78,8 @@ const WAREHOUSE_TYPES = ['车间仓', '线边仓', '车间成品仓', '成品仓
 const PAGE_SIZE = 15;
 const LOG_PAGE_SIZE = 12;
 const USERS_PAGE_SIZE = 12;
+const WO_PAGE_SIZE = 15;
+const OPLOG_PAGE_SIZE = 12;
 const USER_ROLE_LABELS: Record<string, string> = {
   worker: '员工',
   leader: '班组长',
@@ -61,7 +92,7 @@ const USER_ROLE_LABELS: Record<string, string> = {
 const USER_ROLES = Object.keys(USER_ROLE_LABELS);
 
 const session = useSessionStore();
-const activeTab = ref<TabKey>('products');
+const activeTab = ref<TabKey>('overview');
 const bizDate = ref('');
 const shortDate = computed(() => (bizDate.value ? bizDate.value.slice(5) : '—'));
 
@@ -100,6 +131,38 @@ const logsPage = ref(1);
 const logQ = ref('');
 const logType = ref('all');
 
+// ---------- 系统概览 / 金蝶同步 / 金蝶工单 / 操作日志 ----------
+const overview = ref<AdminOverview | null>(null);
+const overviewLoading = ref(false);
+const woScope = ref<'mes' | 'all'>('mes');
+const woQ = ref('');
+const woWorkshop = ref('');
+const woStatus = ref('');
+const woPage = ref(1);
+const woData = ref<KingdeeWorkOrderList | null>(null);
+const woLoading = ref(false);
+const syncStatus = ref<KingdeeSyncStatus | null>(null);
+const syncStatusLoading = ref(false);
+const syncing = ref(false);
+const opLogs = ref<OperationLogRow[]>([]);
+const opLogsTotal = ref(0);
+const opLogsPage = ref(1);
+const opLogsLoading = ref(false);
+const opLogQ = ref('');
+const opLogModule = ref('all');
+const OPLOG_MODULES = [
+  { code: 'all', label: '全部模块' },
+  { code: 'master-data', label: '主数据' },
+  { code: 'kingdee', label: '金蝶同步' },
+  { code: 'manager', label: '主管排产' },
+  { code: 'worker', label: '员工' },
+  { code: 'leader', label: '班组长' },
+  { code: 'quality', label: '品质' },
+  { code: 'warehouse', label: '仓储' },
+  { code: 'returns', label: '退货' },
+  { code: 'stats', label: '统计' },
+];
+
 const toastMsg = ref('');
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 function toast(msg: string): void {
@@ -131,6 +194,14 @@ const curFilter = computed<FilterState>(() =>
 );
 const isLogs = computed(() => activeTab.value === 'logs');
 const isUsers = computed(() => activeTab.value === 'users');
+const isOverview = computed(() => activeTab.value === 'overview');
+const isWorkOrders = computed(() => activeTab.value === 'workorders');
+const isSync = computed(() => activeTab.value === 'sync');
+const isOpLogs = computed(() => activeTab.value === 'oplogs');
+const isDictionaryTab = computed(() =>
+  ['products', 'processes', 'machines', 'warehouses', 'defects', 'exceptions'].includes(activeTab.value),
+);
+const isGenericTab = computed(() => isDictionaryTab.value || isUsers.value || isLogs.value);
 
 // ---------- 基础统计 ----------
 const productById = computed(() => new Map(products.value.map((p) => [p.id, p])));
@@ -194,8 +265,11 @@ const kpiCards = computed(() => {
   ];
 });
 
-function tabCount(key: TabKey): number {
+function tabCount(key: TabKey): number | null {
   switch (key) {
+    case 'overview':
+    case 'sync':
+      return null;
     case 'products':
       return products.value.length;
     case 'processes':
@@ -208,8 +282,12 @@ function tabCount(key: TabKey): number {
       return defects.value.length;
     case 'exceptions':
       return exceptions.value.length;
+    case 'workorders':
+      return woData.value?.summary.totalAll ?? null;
     case 'users':
       return users.value.length;
+    case 'oplogs':
+      return opLogsTotal.value || overview.value?.counts.operationLogs || 0;
     default:
       return logsTotal.value;
   }
@@ -288,11 +366,169 @@ watch([logQ, logType], () => {
   logSearchTimer = setTimeout(() => void loadLogs(1), 220);
 });
 
+async function loadOverview(silent = false): Promise<void> {
+  if (!silent) overviewLoading.value = true;
+  try {
+    overview.value = await masterDataApi.overview();
+  } catch (error) {
+    if (!silent) toast(error instanceof ApiError ? error.message : '加载系统概览失败');
+  } finally {
+    if (!silent) overviewLoading.value = false;
+  }
+}
+
+async function loadWorkOrders(page = woPage.value, silent = false): Promise<void> {
+  if (!silent) woLoading.value = true;
+  try {
+    const data = await kingdeeAdminApi.workOrders({
+      query: woQ.value.trim() || undefined,
+      workshop: woWorkshop.value || undefined,
+      status: woStatus.value || undefined,
+      scope: woScope.value,
+      page,
+      pageSize: WO_PAGE_SIZE,
+    });
+    woData.value = data;
+    woPage.value = data.page;
+  } catch (error) {
+    if (!silent) toast(error instanceof ApiError ? error.message : '加载金蝶工单失败');
+  } finally {
+    if (!silent) woLoading.value = false;
+  }
+}
+
+async function loadSyncStatus(silent = false): Promise<void> {
+  if (!silent) syncStatusLoading.value = true;
+  try {
+    syncStatus.value = await kingdeeAdminApi.syncStatus();
+  } catch (error) {
+    if (!silent) toast(error instanceof ApiError ? error.message : '加载金蝶同步状态失败');
+  } finally {
+    if (!silent) syncStatusLoading.value = false;
+  }
+}
+
+async function triggerKingdeeSync(): Promise<void> {
+  if (syncing.value) return;
+  syncing.value = true;
+  try {
+    const run = await kingdeeAdminApi.sync();
+    if (run.status === 'success') toast('金蝶工单与物料同步完成');
+    else toast(`同步${run.statusLabel}：${run.errorSummary || '请查看同步批次说明'}`);
+    await Promise.all([
+      loadSyncStatus(true),
+      loadOverview(true),
+      loadBootstrap(),
+      loadLogsTotal(),
+      loadWorkOrders(woPage.value, true),
+    ]);
+    if (isOpLogs.value) await loadOperationLogs(1, true);
+    if (isLogs.value) await loadLogs(logsPage.value);
+  } catch (error) {
+    toast(error instanceof ApiError ? error.message : '触发金蝶同步失败');
+  } finally {
+    syncing.value = false;
+  }
+}
+
+async function loadOperationLogs(page = opLogsPage.value, silent = false): Promise<void> {
+  if (!silent) opLogsLoading.value = true;
+  try {
+    const data = await masterDataApi.operationLogs({
+      module: opLogModule.value === 'all' ? undefined : opLogModule.value,
+      query: opLogQ.value.trim() || undefined,
+      page,
+      pageSize: OPLOG_PAGE_SIZE,
+    });
+    opLogs.value = data.list;
+    opLogsTotal.value = data.total;
+    opLogsPage.value = data.page;
+  } catch (error) {
+    if (!silent) toast(error instanceof ApiError ? error.message : '加载操作日志失败');
+  } finally {
+    if (!silent) opLogsLoading.value = false;
+  }
+}
+
+const woPageCount = computed(() => Math.max(1, Math.ceil((woData.value?.total ?? 0) / WO_PAGE_SIZE)));
+const opLogPageCount = computed(() => Math.max(1, Math.ceil(opLogsTotal.value / OPLOG_PAGE_SIZE)));
+
+const overviewCards = computed(() => {
+  const c = overview.value?.counts;
+  if (!c) return [] as { key: string; label: string; value: number; sub: string; tab: TabKey; tone: string }[];
+  return [
+    { key: 'products', label: '产品主数据', value: c.products.total, sub: `启用 ${c.products.enabled} · 金蝶来源 ${c.products.kingdee}`, tab: 'products' as TabKey, tone: 'green' },
+    { key: 'processes', label: '工序字典', value: c.processes.total, sub: `启用 ${c.processes.enabled} · 超焊 / 板包`, tab: 'processes' as TabKey, tone: 'teal' },
+    { key: 'machines', label: '机台 / 线体', value: c.machines.total, sub: `启用 ${c.machines.enabled}`, tab: 'machines' as TabKey, tone: 'blue' },
+    { key: 'warehouses', label: '仓库字典', value: c.warehouses.total, sub: `启用 ${c.warehouses.enabled} · 实体仓 ${c.warehouses.realEnabled}`, tab: 'warehouses' as TabKey, tone: 'amber' },
+    { key: 'defects', label: '不良代码', value: c.defects.total, sub: `启用 ${c.defects.enabled}`, tab: 'defects' as TabKey, tone: 'red' },
+    { key: 'exceptions', label: '异常代码', value: c.exceptions.total, sub: `启用 ${c.exceptions.enabled}`, tab: 'exceptions' as TabKey, tone: 'purple' },
+    { key: 'users', label: '人员权限', value: c.users.total, sub: `启用 ${c.users.enabled} · 7 类角色`, tab: 'users' as TabKey, tone: 'slate' },
+    { key: 'operations', label: '操作日志', value: c.operationLogs, sub: `变更记录 ${c.changeLogs} 条`, tab: 'oplogs' as TabKey, tone: 'indigo' },
+  ];
+});
+
+function woGoPage(delta: number): void {
+  const next = Math.min(woPageCount.value, Math.max(1, woPage.value + delta));
+  if (next !== woPage.value) void loadWorkOrders(next);
+}
+
+function opLogGoPage(delta: number): void {
+  const next = Math.min(opLogPageCount.value, Math.max(1, opLogsPage.value + delta));
+  if (next !== opLogsPage.value) void loadOperationLogs(next);
+}
+
+function syncStatusClass(status: string): string {
+  if (status === 'success') return 'on';
+  if (status === 'failed') return 'failed';
+  return 'running';
+}
+
+function syncRunDuration(run: KingdeeSyncRun): string {
+  if (!run.finishedAt) return '进行中';
+  const ms = new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return '—';
+  if (ms < 1000) return `${ms} ms`;
+  if (ms < 60000) return `${(ms / 1000).toFixed(1)} s`;
+  return `${Math.floor(ms / 60000)} 分 ${Math.round((ms % 60000) / 1000)} 秒`;
+}
+
+let woSearchTimer: ReturnType<typeof setTimeout> | undefined;
+let opSearchTimer: ReturnType<typeof setTimeout> | undefined;
+let overviewTimer: ReturnType<typeof setInterval> | undefined;
+
+watch([woScope, woWorkshop, woStatus], () => {
+  woPage.value = 1;
+  if (isWorkOrders.value) void loadWorkOrders(1);
+});
+
+watch(woQ, () => {
+  if (!isWorkOrders.value) return;
+  if (woSearchTimer) clearTimeout(woSearchTimer);
+  woSearchTimer = setTimeout(() => {
+    woPage.value = 1;
+    void loadWorkOrders(1);
+  }, 280);
+});
+
+watch([opLogModule, opLogQ], () => {
+  if (!isOpLogs.value) return;
+  if (opSearchTimer) clearTimeout(opSearchTimer);
+  opSearchTimer = setTimeout(() => {
+    opLogsPage.value = 1;
+    void loadOperationLogs(1);
+  }, 240);
+});
+
 watch(
   () => activeTab.value,
   (tab) => {
     if (tab === 'logs') void loadLogs(logsPage.value);
     if (tab === 'users' && !users.value.length && !usersLoading.value) void loadUsers();
+    if (tab === 'overview') void loadOverview();
+    if (tab === 'workorders') void loadWorkOrders(woPage.value);
+    if (tab === 'sync') void loadSyncStatus();
+    if (tab === 'oplogs') void loadOperationLogs(opLogsPage.value);
   },
 );
 
@@ -326,6 +562,7 @@ const filteredList = computed<any[]>(() => {
   const tab = activeTab.value;
   if (tab === 'logs') return logs.value;
   if (tab === 'users') return filteredUsers.value;
+  if (!isDictionaryTab.value) return [];
   const f = filters[tab as MaintainTab] ?? filters.products;
   const q = f.q.trim().toLowerCase();
   const statusOk = (enabled: boolean) => f.status === 'all' || (f.status === 'on' ? enabled : !enabled);
@@ -425,13 +662,31 @@ const pagedUsers = computed<SysUser[]>(() => {
 });
 
 const totalForTab = computed(() =>
-  isLogs.value ? logsTotal.value : isUsers.value ? users.value.length : tabCount(activeTab.value),
+  isLogs.value
+    ? logsTotal.value
+    : isUsers.value
+      ? users.value.length
+      : isDictionaryTab.value
+        ? tabCount(activeTab.value) ?? 0
+        : 0,
 );
 const totalFiltered = computed(() =>
-  isLogs.value ? logsTotal.value : isUsers.value ? filteredUsers.value.length : filteredList.value.length,
+  isLogs.value
+    ? logsTotal.value
+    : isUsers.value
+      ? filteredUsers.value.length
+      : isDictionaryTab.value
+        ? filteredList.value.length
+        : 0,
 );
 const curPage = computed(() =>
-  isLogs.value ? logsPage.value : isUsers.value ? userPage.value : pages[activeTab.value as MaintainTab],
+  isLogs.value
+    ? logsPage.value
+    : isUsers.value
+      ? userPage.value
+      : isDictionaryTab.value
+        ? pages[activeTab.value as MaintainTab]
+        : 1,
 );
 const pageCount = computed(() => {
   if (isUsers.value) return userPageCount.value;
@@ -446,6 +701,7 @@ const pagedRows = computed<any[]>(() => {
 });
 
 function goPage(delta: number): void {
+  if (!isGenericTab.value) return;
   const next = Math.min(pageCount.value, Math.max(1, curPage.value + delta));
   if (isLogs.value) {
     if (next !== curPage.value) void loadLogs(next);
@@ -455,6 +711,7 @@ function goPage(delta: number): void {
     userPage.value = next;
     return;
   }
+  if (!isDictionaryTab.value) return;
   pages[activeTab.value as MaintainTab] = next;
 }
 
@@ -474,6 +731,13 @@ const searchPlaceholder = computed(() => {
       return '搜索异常编码 / 名称';
     case 'users':
       return '搜索工号 / 姓名 / 飞书 Open ID';
+    case 'workorders':
+      return '搜索工单号 / 物料编码 / 产品名 / 销售单号';
+    case 'oplogs':
+      return '搜索操作人 / 动作 / 对象 / 摘要';
+    case 'overview':
+    case 'sync':
+      return '';
     default:
       return '搜索操作人 / 动作 / 对象 / 字段 / 前后值';
   }
@@ -527,8 +791,26 @@ const panelSubParts = computed(() => {
       return { text: `异常代码启用 ${countOn(exceptions.value)} / 共 ${exceptions.value.length} 个` };
     case 'users':
       return { text: `账号启用 ${countOn(users.value)} / 共 ${users.value.length} 个 · 7 类角色，按角色与车间控制权限` };
+    case 'overview':
+      return {
+        text: overview.value
+          ? `业务日期 ${overview.value.bizDate} · 金蝶${overview.value.kingdee.mode === 'hub' ? '实连' : 'mock'} · 工单明细 ${overview.value.kingdee.stats.workOrderLines} 行 · 金蝶产品 ${overview.value.kingdee.stats.kingdeeProducts} 个`
+          : '主数据、金蝶同步与操作审计一屏总览',
+      };
+    case 'workorders':
+      return {
+        text: `MES 车间 ${woData.value?.summary.totalMes ?? 0} 条 / 全部 ${woData.value?.summary.totalAll ?? 0} 条 · 工单 ${woData.value?.summary.bills ?? 0} 张 · 最近同步 ${woData.value?.summary.latestSyncedAt ? fmtTime(woData.value.summary.latestSyncedAt) : '尚未同步'}`,
+      };
+    case 'sync':
+      return {
+        text: syncStatus.value
+          ? `${syncStatus.value.mode === 'hub' ? '集成中心金蝶实连' : 'mock 演示模式'} · ${syncStatus.value.autoSyncEnabled ? `每 ${Math.round(syncStatus.value.intervalSeconds / 60)} 分钟自动同步` : '自动同步未启用'} · 最近同步 ${syncStatus.value.lastSyncedAt ? fmtTime(syncStatus.value.lastSyncedAt) : '尚未同步'}`
+          : '查看同步状态、拉取批次并手动触发同步',
+      };
+    case 'oplogs':
+      return { text: `共 ${opLogsTotal.value} 条 · 记录主数据、金蝶同步及各业务角色关键操作` };
     default:
-      return { text: `共 ${logsTotal.value} 条 · 记录字典新增、编辑、启用 / 停用操作` };
+      return { text: `共 ${logsTotal.value} 条 · 记录字典新增、编辑、删除、启用 / 停用操作` };
   }
 });
 
@@ -558,6 +840,7 @@ const FIELD_LABELS: Record<string, string> = {
 const ACTION_LABELS: Record<string, string> = {
   create: '新增',
   update: '编辑',
+  delete: '删除',
   enable: '启用',
   disable: '停用',
   import: '导入',
@@ -578,6 +861,7 @@ function actionLabel(action: string): string {
 function actionClass(action: string): string {
   if (action === 'create') return 'add';
   if (action === 'update') return 'edit';
+  if (action === 'delete') return 'del';
   if (action === 'enable' || action === 'disable') return 'toggle';
   if (action === 'import') return 'import';
   return '';
@@ -718,7 +1002,7 @@ function clearForm(): void {
 }
 
 function openCreate(): void {
-  if (activeTab.value === 'logs' || activeTab.value === 'users') return;
+  if (!isDictionaryTab.value) return;
   formTab.value = activeTab.value as MaintainTab;
   formMode.value = 'create';
   editId.value = '';
@@ -728,7 +1012,7 @@ function openCreate(): void {
 }
 
 function openEdit(row: any): void {
-  if (activeTab.value === 'logs' || activeTab.value === 'users') return;
+  if (!isDictionaryTab.value) return;
   formTab.value = activeTab.value as MaintainTab;
   formMode.value = 'edit';
   editId.value = row.id;
@@ -890,6 +1174,7 @@ async function saveForm(): Promise<void> {
     toast(`${formMode.value === 'create' ? '已新增' : '已保存'}${formUnit.value}`);
     await loadBootstrap();
     await loadLogsTotal();
+    await loadOverview(true);
     if (isLogs.value) await loadLogs(1);
   } catch (error) {
     formError.value = error instanceof ApiError ? error.message : '保存失败，请重试';
@@ -954,11 +1239,68 @@ async function doToggle(): Promise<void> {
     toast(`已${t.enabled ? '停用' : '启用'} ${t.name}`);
     await loadBootstrap();
     await loadLogsTotal();
+    await loadOverview(true);
     if (isLogs.value) await loadLogs(logsPage.value);
   } catch (error) {
     confirmError.value = error instanceof ApiError ? error.message : '操作失败，请重试';
   } finally {
     confirmBusy.value = false;
+  }
+}
+
+// ---------- 删除确认 ----------
+const deleteOpen = ref(false);
+const deleteTarget = ref<{ tab: DeleteTab; id: string; code: string; name: string; meta?: string } | null>(null);
+const deleteBusy = ref(false);
+const deleteError = ref('');
+
+const deleteImpact = computed(() => {
+  const t = deleteTarget.value;
+  if (!t) return '';
+  if (t.tab === 'users') {
+    return '删除账号后不可恢复，将同时清理其登录会话。当前登录账号、最后一个启用的系统管理员，或已有生产 / 报工 / 考勤 / 异常等业务记录的账号不能删除，只能停用。';
+  }
+  return '删除后不可恢复。仅未被业务单据引用、且删除后仍保留有效启用项的数据可删除；若已被排产、任务、物流、报工、异常等记录引用，系统会拦截并提示改用“停用”。';
+});
+
+function askDelete(tab: DeleteTab, row: any): void {
+  deleteTarget.value = {
+    tab,
+    id: row.id,
+    code: tab === 'users' ? row.employeeNo : tab === 'products' ? row.materialCode : row.code,
+    name: row.name,
+    meta: tab === 'users' ? row.roleLabel : '',
+  };
+  deleteError.value = '';
+  deleteOpen.value = true;
+}
+
+function closeDelete(): void {
+  if (deleteBusy.value) return;
+  deleteOpen.value = false;
+  deleteError.value = '';
+}
+
+async function doDelete(): Promise<void> {
+  const t = deleteTarget.value;
+  if (!t || deleteBusy.value) return;
+  deleteBusy.value = true;
+  deleteError.value = '';
+  try {
+    if (t.tab === 'users') await masterDataApi.removeUser(t.id);
+    else await masterDataApi.remove(resourceOf(t.tab), t.id);
+    deleteOpen.value = false;
+    toast(`已删除${t.tab === 'users' ? '账号' : formUnitFor(t.tab)} ${t.name}`);
+    await loadBootstrap();
+    await loadLogsTotal();
+    await loadOverview(true);
+    if (t.tab === 'users') await loadUsers();
+    if (isLogs.value) await loadLogs(1);
+    if (isOpLogs.value) await loadOperationLogs(1, true);
+  } catch (error) {
+    deleteError.value = error instanceof ApiError ? error.message : '删除失败，请重试';
+  } finally {
+    deleteBusy.value = false;
   }
 }
 
@@ -1102,6 +1444,7 @@ async function saveUser(): Promise<void> {
     userModalOpen.value = false;
     toast(`${userMode.value === 'create' ? '已新增' : '已保存'}账号 ${name}`);
     await loadUsers();
+    await loadOverview(true);
   } catch (error) {
     userFormError.value = error instanceof ApiError ? error.message : '保存失败，请重试';
   } finally {
@@ -1137,6 +1480,7 @@ async function doUserToggle(): Promise<void> {
     userConfirmOpen.value = false;
     toast(`已${t.enabled ? '停用' : '启用'}账号 ${t.name}`);
     await loadUsers();
+    await loadOverview(true);
   } catch (error) {
     userConfirmError.value = error instanceof ApiError ? error.message : '操作失败，请重试';
   } finally {
@@ -1144,7 +1488,7 @@ async function doUserToggle(): Promise<void> {
   }
 }
 
-// ---------- 产品 CSV 模板 / 导入 ----------
+// ---------- 产品 XLSX 模板 / 导入 ----------
 const importOpen = ref(false);
 const importFileName = ref('');
 const importRows = ref<{ line: number; materialCode: string; name: string; spec: string; unit: string }[]>([]);
@@ -1152,6 +1496,7 @@ const importErrors = ref<string[]>([]);
 const importSuccess = ref(0);
 const importDone = ref(false);
 const importing = ref(false);
+const importParsing = ref(false);
 
 function openImport(): void {
   importFileName.value = '';
@@ -1163,65 +1508,52 @@ function openImport(): void {
 }
 
 function closeImport(): void {
-  if (importing.value) return;
+  if (importing.value || importParsing.value) return;
   importOpen.value = false;
 }
 
 function downloadTemplate(): void {
-  const csv = '\uFEFF物料编号,产品名,规格,单位\r\nP3,水路板 Max,标准,件\r\n';
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = '产品主数据导入模板.csv';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  downloadXlsx('产品主数据导入模板.xlsx', [
+    {
+      name: '产品主数据',
+      head: ['物料编号', '产品名', '规格', '单位'],
+      rows: [['P3', '水路板 Max', '标准', '件']],
+      widths: [24, 28, 16, 10],
+    },
+  ]);
 }
 
-function parseCsv(text: string): string[][] {
-  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim() !== '');
-  return lines.map((line) => {
-    const cells: string[] = [];
-    let cur = '';
-    let inQ = false;
-    for (let i = 0; i < line.length; i += 1) {
-      const ch = line[i];
-      if (ch === '"') {
-        if (inQ && line[i + 1] === '"') {
-          cur += '"';
-          i += 1;
-        } else inQ = !inQ;
-      } else if (ch === ',' && !inQ) {
-        cells.push(cur.trim());
-        cur = '';
-      } else cur += ch;
-    }
-    cells.push(cur.trim());
-    return cells;
-  });
-}
-
-function onImportFile(e: Event): void {
+async function onImportFile(e: Event): Promise<void> {
   const input = e.target as HTMLInputElement;
   const file = input.files?.[0];
+  input.value = '';
   if (!file) return;
   importFileName.value = file.name;
   importRows.value = [];
   importErrors.value = [];
   importDone.value = false;
   importSuccess.value = 0;
-  const reader = new FileReader();
-  reader.onload = () => {
-    const rows = parseCsv(String(reader.result ?? ''));
-    if (rows.length === 0) {
+  if (!/\.xlsx$/i.test(file.name)) {
+    importErrors.value = ['仅支持 .xlsx 文件，请使用 Excel / WPS 另存为 XLSX 后重新选择'];
+    return;
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    importErrors.value = ['文件超过 5MB，请拆分或精简后再导入'];
+    return;
+  }
+  importParsing.value = true;
+  try {
+    const rows = await parseXlsxFirstSheet(await file.arrayBuffer());
+    const nonEmpty = rows
+      .map((cells, idx) => ({ cells, lineNo: idx + 1 }))
+      .filter((x) => x.cells.some((c) => String(c ?? '').trim() !== ''));
+    if (!nonEmpty.length) {
       importErrors.value = ['文件为空或没有可导入的数据行'];
       return;
     }
-    const startIdx = /物料编号|materialCode/i.test(rows[0][0] ?? '') ? 1 : 0;
-    const dataRows = rows.slice(startIdx);
-    if (dataRows.length === 0) {
+    const headerMatch = nonEmpty[0].cells.slice(0, 4).some((c) => /物料编号|materialcode/i.test(String(c ?? '').trim()));
+    const dataRows = headerMatch ? nonEmpty.slice(1) : nonEmpty;
+    if (!dataRows.length) {
       importErrors.value = ['文件中只有表头，没有数据行'];
       return;
     }
@@ -1231,10 +1563,9 @@ function onImportFile(e: Event): void {
     }
     const errs: string[] = [];
     const parsed: typeof importRows.value = [];
-    dataRows.forEach((cells, idx) => {
-      const lineNo = idx + startIdx + 1;
-      const materialCode = (cells[0] ?? '').trim();
-      const name = (cells[1] ?? '').trim();
+    dataRows.forEach(({ cells, lineNo }) => {
+      const materialCode = String(cells[0] ?? '').trim();
+      const name = String(cells[1] ?? '').trim();
       if (!materialCode || !name) {
         errs.push(`第 ${lineNo} 行：物料编号和产品名必填`);
         return;
@@ -1243,15 +1574,17 @@ function onImportFile(e: Event): void {
         line: lineNo,
         materialCode,
         name,
-        spec: (cells[2] ?? '').trim(),
-        unit: (cells[3] ?? '').trim() || '件',
+        spec: String(cells[2] ?? '').trim(),
+        unit: String(cells[3] ?? '').trim() || '件',
       });
     });
     importRows.value = parsed;
     importErrors.value = errs;
-  };
-  reader.readAsText(file, 'utf-8');
-  input.value = '';
+  } catch (error) {
+    importErrors.value = [error instanceof Error ? `解析 XLSX 失败：${error.message}` : '解析 XLSX 失败，请确认文件未损坏'];
+  } finally {
+    importParsing.value = false;
+  }
 }
 
 async function runImport(): Promise<void> {
@@ -1283,6 +1616,7 @@ async function runImport(): Promise<void> {
     toast(`已导入 ${ok} 条产品`);
     await loadBootstrap();
     await loadLogsTotal();
+    await loadOverview(true);
     if (isLogs.value) await loadLogs(1);
   }
 }
@@ -1341,8 +1675,45 @@ async function exportLogs(): Promise<void> {
   }
 }
 
+async function pollOverview(): Promise<void> {
+  if (
+    document.hidden ||
+    overviewLoading.value ||
+    syncing.value ||
+    saving.value ||
+    importing.value ||
+    formOpen.value ||
+    importOpen.value ||
+    userModalOpen.value ||
+    deleteOpen.value
+  ) {
+    return;
+  }
+  try {
+    const prevProductTotal = products.value.length;
+    const ov = await masterDataApi.overview();
+    overview.value = ov;
+    if (ov.counts.products.total !== prevProductTotal) await loadBootstrap();
+    if (isWorkOrders.value && !woLoading.value) await loadWorkOrders(woPage.value, true);
+    if (isSync.value && !syncStatusLoading.value) await loadSyncStatus(true);
+    if (isOpLogs.value && !opLogsLoading.value) await loadOperationLogs(opLogsPage.value, true);
+    if (isLogs.value && !logsLoading.value) await loadLogs(logsPage.value);
+  } catch {
+    /* 轮询失败不打断当前操作，下一轮重试 */
+  }
+}
+
 onMounted(async () => {
-  await Promise.all([loadBootstrap(), loadLogsTotal(), loadHealth(), loadUsers(), loadRoles()]);
+  await Promise.all([loadBootstrap(), loadLogsTotal(), loadHealth(), loadUsers(), loadRoles(), loadOverview()]);
+  overviewTimer = setInterval(() => void pollOverview(), 20000);
+});
+
+onBeforeUnmount(() => {
+  if (overviewTimer) clearInterval(overviewTimer);
+  if (toastTimer) clearTimeout(toastTimer);
+  if (woSearchTimer) clearTimeout(woSearchTimer);
+  if (opSearchTimer) clearTimeout(opSearchTimer);
+  if (logSearchTimer) clearTimeout(logSearchTimer);
 });
 </script>
 
@@ -1413,7 +1784,7 @@ onMounted(async () => {
           <div class="ad-panel-tools">
             <template v-if="activeTab === 'products'">
               <button type="button" class="btn" @click="downloadTemplate">下载模板</button>
-              <button type="button" class="btn" @click="openImport">导入 CSV</button>
+              <button type="button" class="btn" @click="openImport">导入 XLSX</button>
               <button type="button" class="btn primary" @click="openCreate">+ 新增产品</button>
             </template>
             <template v-else-if="activeTab === 'logs'">
@@ -1424,6 +1795,35 @@ onMounted(async () => {
             <template v-else-if="activeTab === 'users'">
               <button type="button" class="btn primary" @click="openUserCreate">+ 新增账号</button>
             </template>
+            <template v-else-if="activeTab === 'workorders'">
+              <button type="button" class="btn" :disabled="woLoading" @click="loadWorkOrders(woPage)">
+                {{ woLoading ? '刷新中…' : '刷新工单' }}
+              </button>
+              <button type="button" class="btn primary" :disabled="syncing" @click="triggerKingdeeSync">
+                {{ syncing ? '同步中…' : '立即同步金蝶' }}
+              </button>
+            </template>
+            <template v-else-if="activeTab === 'sync'">
+              <button type="button" class="btn" :disabled="syncStatusLoading" @click="loadSyncStatus()">
+                {{ syncStatusLoading ? '刷新中…' : '刷新状态' }}
+              </button>
+              <button type="button" class="btn primary" :disabled="syncing || syncStatus?.running" @click="triggerKingdeeSync">
+                {{ syncing || syncStatus?.running ? '同步进行中…' : '立即同步金蝶' }}
+              </button>
+            </template>
+            <template v-else-if="activeTab === 'oplogs'">
+              <button type="button" class="btn" :disabled="opLogsLoading" @click="loadOperationLogs(opLogsPage)">
+                {{ opLogsLoading ? '刷新中…' : '刷新日志' }}
+              </button>
+            </template>
+            <template v-else-if="activeTab === 'overview'">
+              <button type="button" class="btn" :disabled="overviewLoading" @click="loadOverview()">
+                {{ overviewLoading ? '刷新中…' : '刷新概览' }}
+              </button>
+              <button type="button" class="btn primary" :disabled="syncing" @click="triggerKingdeeSync">
+                {{ syncing ? '同步中…' : '立即同步金蝶' }}
+              </button>
+            </template>
             <template v-else>
               <button type="button" class="btn primary" @click="openCreate">
                 + 新增{{ curTab.unit }}
@@ -1432,6 +1832,7 @@ onMounted(async () => {
           </div>
         </div>
 
+        <template v-if="isGenericTab">
         <div class="ad-toolbar">
           <div class="ad-toolbar-left">
             <label v-if="activeTab === 'logs'" class="ad-search">
@@ -1600,6 +2001,7 @@ onMounted(async () => {
                     <button type="button" class="btn sm" @click="askToggle('products', row)">
                       {{ row.enabled ? '停用' : '启用' }}
                     </button>
+                    <button type="button" class="btn sm danger" @click="askDelete('products', row)">删除</button>
                   </div>
                 </td>
               </tr>
@@ -1665,6 +2067,7 @@ onMounted(async () => {
                     <button type="button" class="btn sm" @click="askToggle('processes', row)">
                       {{ row.enabled ? '停用' : '启用' }}
                     </button>
+                    <button type="button" class="btn sm danger" @click="askDelete('processes', row)">删除</button>
                   </div>
                 </td>
               </tr>
@@ -1709,6 +2112,7 @@ onMounted(async () => {
                     <button type="button" class="btn sm" @click="askToggle('machines', row)">
                       {{ row.enabled ? '停用' : '启用' }}
                     </button>
+                    <button type="button" class="btn sm danger" @click="askDelete('machines', row)">删除</button>
                   </div>
                 </td>
               </tr>
@@ -1757,6 +2161,7 @@ onMounted(async () => {
                     <button type="button" class="btn sm" @click="askToggle('warehouses', row)">
                       {{ row.enabled ? '停用' : '启用' }}
                     </button>
+                    <button type="button" class="btn sm danger" @click="askDelete('warehouses', row)">删除</button>
                   </div>
                 </td>
               </tr>
@@ -1797,6 +2202,7 @@ onMounted(async () => {
                     <button type="button" class="btn sm" @click="askToggle('defects', row)">
                       {{ row.enabled ? '停用' : '启用' }}
                     </button>
+                    <button type="button" class="btn sm danger" @click="askDelete('defects', row)">删除</button>
                   </div>
                 </td>
               </tr>
@@ -1837,6 +2243,7 @@ onMounted(async () => {
                     <button type="button" class="btn sm" @click="askToggle('exceptions', row)">
                       {{ row.enabled ? '停用' : '启用' }}
                     </button>
+                    <button type="button" class="btn sm danger" @click="askDelete('exceptions', row)">删除</button>
                   </div>
                 </td>
               </tr>
@@ -1900,6 +2307,14 @@ onMounted(async () => {
                         @click="askUserToggle(row)"
                       >
                         {{ row.enabled ? '停用' : '启用' }}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn sm danger"
+                        :disabled="session.user?.employeeNo === row.employeeNo"
+                        @click="askDelete('users', row)"
+                      >
+                        删除
                       </button>
                     </div>
                   </td>
@@ -1989,13 +2404,390 @@ onMounted(async () => {
                 <td colspan="7">
                   <div class="ad-empty">
                     <b>暂无变更记录</b>
-                    <span>在任意字典页签新增、编辑、停用 / 启用或 CSV 导入后，会自动汇总到这里。</span>
+                    <span>在任意字典页签新增、编辑、删除、停用 / 启用或导入 XLSX 后，会自动汇总到这里。</span>
                   </div>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
+        </template>
+
+        <!-- 系统概览 -->
+        <template v-else-if="activeTab === 'overview'">
+          <div class="ad-ov">
+            <div v-if="overviewLoading && !overview" class="ad-empty">
+              <b>正在加载系统概览…</b>
+            </div>
+            <template v-else-if="overview">
+              <div class="ad-ov-cards">
+                <button
+                  v-for="card in overviewCards"
+                  :key="card.key"
+                  type="button"
+                  class="ad-ov-card"
+                  :class="`tone-${card.tone}`"
+                  @click="switchTab(card.tab)"
+                >
+                  <span class="ad-ov-card-label">{{ card.label }}</span>
+                  <b>{{ card.value }}</b>
+                  <small>{{ card.sub }}</small>
+                </button>
+              </div>
+
+              <div class="ad-ov-main">
+                <div class="ad-ov-block ad-ov-kd">
+                  <div class="ad-ov-block-head">
+                    <div>
+                      <b>金蝶数据同步</b>
+                      <span>只读拉取金蝶工单；MES 相关车间物料自动合并进产品主数据，不反向写回金蝶</span>
+                    </div>
+                    <span class="ad-sync-badge" :class="overview.kingdee.mode === 'hub' ? 'hub' : 'mock'">
+                      {{ overview.kingdee.mode === 'hub' ? '集成中心实连' : 'MOCK 演示' }}
+                    </span>
+                  </div>
+                  <div class="ad-ov-stats">
+                    <div><span>工单明细</span><b>{{ overview.kingdee.stats.workOrderLines }}</b></div>
+                    <div><span>工单张数</span><b>{{ overview.kingdee.stats.workOrderBills }}</b></div>
+                    <div><span>MES 相关明细</span><b>{{ overview.kingdee.stats.mesLines }}</b></div>
+                    <div><span>金蝶来源产品</span><b>{{ overview.kingdee.stats.kingdeeProducts }}</b></div>
+                  </div>
+                  <div class="ad-ov-kd-meta">
+                    <span>自动同步：{{ overview.kingdee.autoSyncEnabled ? `每 ${Math.round(overview.kingdee.intervalSeconds / 60)} 分钟` : '未启用' }}</span>
+                    <span>最近同步：{{ overview.kingdee.lastSyncedAt ? fmtTime(overview.kingdee.lastSyncedAt) : '尚未同步' }}</span>
+                    <span v-if="overview.kingdee.lastRun">
+                      最近结果：<em class="ad-run-status" :class="syncStatusClass(overview.kingdee.lastRun.status)">{{ overview.kingdee.lastRun.statusLabel }}</em>
+                    </span>
+                    <span v-if="overview.kingdee.running" class="ad-sync-live">同步进行中…</span>
+                  </div>
+                  <div class="ad-ov-kd-actions">
+                    <button type="button" class="btn sm" @click="switchTab('workorders')">查看金蝶工单</button>
+                    <button type="button" class="btn sm" @click="switchTab('sync')">金蝶同步中心</button>
+                    <button type="button" class="btn sm primary" :disabled="syncing || overview.kingdee.running" @click="triggerKingdeeSync">
+                      {{ syncing || overview.kingdee.running ? '同步中…' : '立即同步金蝶' }}
+                    </button>
+                  </div>
+                </div>
+
+                <div class="ad-ov-block">
+                  <div class="ad-ov-block-head">
+                    <div>
+                      <b>最近同步批次</b>
+                      <span>启动 / 自动 / 手动触发记录</span>
+                    </div>
+                    <button type="button" class="btn sm" @click="switchTab('sync')">全部批次</button>
+                  </div>
+                  <div v-if="!overview.kingdee.recentRuns.length" class="ad-empty small">
+                    <b>尚无同步记录</b>
+                    <span>点击“立即同步金蝶”生成第一条批次。</span>
+                  </div>
+                  <div v-else class="ad-ov-runs">
+                    <div v-for="run in overview.kingdee.recentRuns" :key="run.id" class="ad-ov-run">
+                      <span class="ad-run-status" :class="syncStatusClass(run.status)">{{ run.statusLabel }}</span>
+                      <div>
+                        <b>{{ run.triggerLabel }} · {{ run.resourceLabel }}</b>
+                        <small>{{ fmtTime(run.startedAt) }} · {{ run.successCount }} 成功 / {{ run.failedCount }} 失败</small>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="ad-ov-lists">
+                <div class="ad-ov-block">
+                  <div class="ad-ov-block-head">
+                    <div><b>最近主数据变更</b><span>共 {{ overview.counts.changeLogs }} 条</span></div>
+                    <button type="button" class="btn sm" @click="switchTab('logs')">查看全部</button>
+                  </div>
+                  <div v-if="!overview.recentChanges.length" class="ad-empty small"><b>暂无变更记录</b></div>
+                  <div v-else class="ad-ov-feed">
+                    <div v-for="log in overview.recentChanges" :key="log.id" class="ad-ov-feed-item">
+                      <span class="ad-log-act" :class="actionClass(log.action)">{{ actionLabel(log.action) }}</span>
+                      <div>
+                        <b>{{ log.entityNo || log.entityName || '—' }}</b>
+                        <small>{{ log.operatorName || '系统' }} · {{ fmtTime(log.createdAt) }} · {{ log.summary || entityLabel(log.entityType, log.entityTypeLabel) }}</small>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="ad-ov-block">
+                  <div class="ad-ov-block-head">
+                    <div><b>最近操作日志</b><span>共 {{ overview.counts.operationLogs }} 条</span></div>
+                    <button type="button" class="btn sm" @click="switchTab('oplogs')">查看全部</button>
+                  </div>
+                  <div v-if="!overview.recentOperations.length" class="ad-empty small"><b>暂无操作日志</b></div>
+                  <div v-else class="ad-ov-feed">
+                    <div v-for="op in overview.recentOperations" :key="op.id" class="ad-ov-feed-item">
+                      <span class="ad-result" :class="op.result === 'success' ? 'ok' : 'fail'">{{ op.resultLabel }}</span>
+                      <div>
+                        <b>{{ op.userName || '系统' }} · {{ op.actionLabel }} · {{ op.moduleLabel }}</b>
+                        <small>{{ fmtTime(op.createdAt) }} · {{ op.summary || op.entityNo || '—' }}</small>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="ad-ov-foot">
+                <span>业务日期 {{ overview.bizDate }} · 当前时间 {{ fmtTime(overview.now) }} · 数据每 20 秒自动刷新</span>
+                <button type="button" class="btn sm" :disabled="overviewLoading" @click="loadOverview()">刷新概览</button>
+              </div>
+            </template>
+            <div v-else class="ad-empty">
+              <b>暂无概览数据</b>
+              <span>点击右上角“刷新概览”重试。</span>
+            </div>
+          </div>
+        </template>
+
+        <!-- 金蝶工单 -->
+        <template v-else-if="activeTab === 'workorders'">
+          <div class="ad-wo-filter">
+            <div class="ad-chips">
+              <button type="button" class="ad-chip" :class="{ on: woScope === 'mes' }" @click="woScope = 'mes'">仅 MES 车间</button>
+              <button type="button" class="ad-chip" :class="{ on: woScope === 'all' }" @click="woScope = 'all'">全部车间</button>
+            </div>
+            <label class="ad-search ad-wo-search">
+              <span class="ad-search-ico">⌕</span>
+              <input v-model="woQ" type="search" :placeholder="searchPlaceholder" />
+              <button v-if="woQ" type="button" class="ad-search-clear" @click="woQ = ''">×</button>
+            </label>
+            <select v-model="woWorkshop" class="ad-select" aria-label="车间筛选">
+              <option value="">全部车间</option>
+              <option v-for="w in woData?.summary.workshops ?? []" :key="w.name" :value="w.name">{{ w.name }}（{{ w.count }}）</option>
+            </select>
+            <select v-model="woStatus" class="ad-select" aria-label="单据状态筛选">
+              <option value="">全部单据状态</option>
+              <option v-for="s in woData?.summary.statuses ?? []" :key="s.code" :value="s.code">{{ s.label }}（{{ s.count }}）</option>
+            </select>
+          </div>
+          <div class="ad-table-wrap">
+            <table class="ad-table wo-table">
+              <thead>
+                <tr>
+                  <th>工单号 / 业务日期</th>
+                  <th>产品 / 物料</th>
+                  <th>车间</th>
+                  <th>计划 / 完工</th>
+                  <th>单据 / 业务状态</th>
+                  <th>交期</th>
+                  <th>销售单号</th>
+                  <th>同步时间</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in woData?.list ?? []" :key="row.id" data-adm-row>
+                  <td>
+                    <span class="ad-code">{{ row.billNo }}</span>
+                    <div class="ad-sub">{{ row.bizDate || '—' }} · 行 {{ row.rowId }}</div>
+                  </td>
+                  <td>
+                    <div class="ad-primary">{{ row.materialName || '未命名物料' }}</div>
+                    <div class="ad-sub">{{ row.materialCode }}<template v-if="row.spec"> · {{ row.spec }}</template></div>
+                  </td>
+                  <td>
+                    <span class="ad-ws-tag" :class="{ bb: /板包/.test(row.workshopName) }">{{ row.workshopName || '未指定' }}</span>
+                  </td>
+                  <td>
+                    <b class="num">{{ row.plannedQty }}</b>
+                    <div class="ad-sub">完工 {{ row.completedQty }} {{ row.unit }}</div>
+                  </td>
+                  <td>
+                    <span class="ad-pill" :class="{ info: row.docStatus === 'C' }">{{ row.docStatusLabel }}</span>
+                    <div class="ad-sub">{{ row.bizStatusLabel || '—' }}</div>
+                  </td>
+                  <td>{{ row.dueDate || '—' }}</td>
+                  <td>{{ row.saleOrderNo || '—' }}</td>
+                  <td><span class="ad-log-time">{{ fmtTime(row.syncedAt) }}</span></td>
+                </tr>
+                <tr v-if="woLoading">
+                  <td colspan="8">
+                    <div class="ad-empty"><b>正在加载金蝶工单…</b></div>
+                  </td>
+                </tr>
+                <tr v-else-if="!(woData?.list.length)">
+                  <td colspan="8">
+                    <div class="ad-empty">
+                      <b>暂无符合条件的金蝶工单</b>
+                      <span>可切换为“全部车间”、调整筛选条件，或点击右上角“立即同步金蝶”。</span>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="ad-pager-bar">
+            <span class="ad-count">第 {{ woPage }} / {{ woPageCount }} 页 · 共 {{ woData?.total ?? 0 }} 条</span>
+            <div v-if="woPageCount > 1" class="ad-pager">
+              <button type="button" class="ad-page-btn" :disabled="woPage <= 1 || woLoading" @click="woGoPage(-1)">‹</button>
+              <span>{{ woPage }} / {{ woPageCount }}</span>
+              <button type="button" class="ad-page-btn" :disabled="woPage >= woPageCount || woLoading" @click="woGoPage(1)">›</button>
+            </div>
+          </div>
+        </template>
+
+        <!-- 金蝶同步中心 -->
+        <template v-else-if="activeTab === 'sync'">
+          <div v-if="syncStatusLoading && !syncStatus" class="ad-empty"><b>正在加载金蝶同步状态…</b></div>
+          <template v-else-if="syncStatus">
+            <div class="ad-sync-hero">
+              <div class="ad-sync-hero-main">
+                <div class="ad-sync-hero-top">
+                  <span class="ad-sync-badge" :class="syncStatus.mode === 'hub' ? 'hub' : 'mock'">
+                    {{ syncStatus.mode === 'hub' ? '集成中心 HUB · 真实金蝶' : 'MOCK 演示模式' }}
+                  </span>
+                  <span v-if="syncStatus.running || syncing" class="ad-sync-live">同步进行中…</span>
+                  <span v-else class="ad-sync-idle">当前空闲</span>
+                </div>
+                <h4>金蝶工单与物料自动同步</h4>
+                <p>
+                  后台服务 {{ syncStatus.autoSyncEnabled ? `每 ${Math.round(syncStatus.intervalSeconds / 60)} 分钟` : '（未开启自动同步）' }}从金蝶只读拉取工单明细并缓存，
+                  同时把超声焊 / 焊接 / 板包装等 MES 相关车间的物料按物料编码合并进产品主数据；手工维护的产品名称不会被覆盖。
+                </p>
+              </div>
+              <div class="ad-sync-hero-side">
+                <span>最近同步</span>
+                <b>{{ syncStatus.lastSyncedAt ? fmtTime(syncStatus.lastSyncedAt) : '尚未同步' }}</b>
+                <small v-if="syncStatus.lastRun">批次 {{ syncStatus.lastRun.runNo }} · {{ syncStatus.lastRun.statusLabel }}</small>
+              </div>
+            </div>
+
+            <div class="ad-ov-stats">
+              <div><span>工单明细缓存</span><b>{{ syncStatus.stats.workOrderLines }}</b></div>
+              <div><span>工单张数</span><b>{{ syncStatus.stats.workOrderBills }}</b></div>
+              <div><span>MES 相关明细</span><b>{{ syncStatus.stats.mesLines }}</b></div>
+              <div><span>金蝶来源产品</span><b>{{ syncStatus.stats.kingdeeProducts }}</b></div>
+            </div>
+
+            <div class="ad-sync-grid">
+              <div><span>数据源模式</span><b>{{ syncStatus.mode === 'hub' ? 'Hub 集成中心（真实金蝶）' : 'Mock 本地演示数据' }}</b></div>
+              <div><span>自动同步周期</span><b>{{ syncStatus.autoSyncEnabled ? `每 ${Math.round(syncStatus.intervalSeconds / 60)} 分钟（${syncStatus.intervalSeconds} 秒）` : '未启用，仅手动触发' }}</b></div>
+              <div><span>首次 / 启动同步</span><b>定位尾游标并回看最近约 1500 行（约 3 周）</b></div>
+              <div><span>增量同步</span><b>每轮从尾游标回看最近 600 行，变化行才写库</b></div>
+              <div><span>物料归集范围</span><b>超声焊 / 超焊 / 焊接 / 板包装 / 板包车间</b></div>
+              <div><span>写入约束</span><b>只读金蝶，不向金蝶回写；手工产品名称不被覆盖</b></div>
+            </div>
+
+            <div class="ad-ov-block">
+              <div class="ad-ov-block-head">
+                <div>
+                  <b>同步批次记录</b>
+                  <span>最近 {{ syncStatus.runs.length }} 次（最多 30 条）· 每次同步写入操作日志</span>
+                </div>
+                <button type="button" class="btn sm" :disabled="syncStatusLoading" @click="loadSyncStatus()">刷新</button>
+              </div>
+              <div class="ad-table-wrap">
+                <table class="ad-table sync-table">
+                  <thead>
+                    <tr>
+                      <th>批次号</th>
+                      <th>触发方式</th>
+                      <th>状态</th>
+                      <th>结果统计</th>
+                      <th>耗时</th>
+                      <th>开始时间</th>
+                      <th>说明</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="run in syncStatus.runs" :key="run.id" data-adm-row>
+                      <td><span class="ad-code">{{ run.runNo }}</span></td>
+                      <td>{{ run.triggerLabel }}</td>
+                      <td><em class="ad-run-status" :class="syncStatusClass(run.status)">{{ run.statusLabel }}</em></td>
+                      <td>{{ run.successCount }} 成功 / {{ run.failedCount }} 失败</td>
+                      <td>{{ syncRunDuration(run) }}</td>
+                      <td><span class="ad-log-time">{{ fmtTime(run.startedAt) }}</span></td>
+                      <td><div class="ad-note-cell">{{ run.errorSummary || '—' }}</div></td>
+                    </tr>
+                    <tr v-if="!syncStatus.runs.length">
+                      <td colspan="7">
+                        <div class="ad-empty">
+                          <b>暂无同步批次</b>
+                          <span>点击右上角“立即同步金蝶”生成第一条记录。</span>
+                        </div>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </template>
+          <div v-else class="ad-empty">
+            <b>暂无同步状态</b>
+            <span>点击右上角“刷新状态”重试。</span>
+          </div>
+        </template>
+
+        <!-- 操作日志 -->
+        <template v-else-if="activeTab === 'oplogs'">
+          <div class="ad-toolbar">
+            <div class="ad-toolbar-left">
+              <label class="ad-search">
+                <span class="ad-search-ico">⌕</span>
+                <input v-model="opLogQ" type="search" :placeholder="searchPlaceholder" />
+                <button v-if="opLogQ" type="button" class="ad-search-clear" @click="opLogQ = ''">×</button>
+              </label>
+              <select v-model="opLogModule" class="ad-select" aria-label="模块筛选">
+                <option v-for="m in OPLOG_MODULES" :key="m.code" :value="m.code">{{ m.label }}</option>
+              </select>
+            </div>
+            <div class="ad-toolbar-right">
+              <span class="ad-count">共 {{ opLogsTotal }} 条</span>
+              <div v-if="opLogPageCount > 1" class="ad-pager">
+                <button type="button" class="ad-page-btn" :disabled="opLogsPage <= 1 || opLogsLoading" @click="opLogGoPage(-1)">‹</button>
+                <span>{{ opLogsPage }} / {{ opLogPageCount }}</span>
+                <button type="button" class="ad-page-btn" :disabled="opLogsPage >= opLogPageCount || opLogsLoading" @click="opLogGoPage(1)">›</button>
+              </div>
+            </div>
+          </div>
+          <div class="ad-table-wrap">
+            <table class="ad-table oplog-table">
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>操作人</th>
+                  <th>模块</th>
+                  <th>动作</th>
+                  <th>操作对象</th>
+                  <th>摘要</th>
+                  <th>结果</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="op in opLogs" :key="op.id" data-adm-row>
+                  <td><span class="ad-log-time">{{ fmtTime(op.createdAt) }}</span></td>
+                  <td>
+                    <div class="ad-primary">{{ op.userName || '系统' }}</div>
+                    <div class="ad-sub">
+                      {{ op.roleLabel || '—' }}<template v-if="op.workshopCode"> · {{ wsShort(op.workshopCode) }}</template>
+                    </div>
+                  </td>
+                  <td><span class="ad-pill">{{ op.moduleLabel }}</span></td>
+                  <td><span class="ad-log-act" :class="actionClass(op.action)">{{ op.actionLabel }}</span></td>
+                  <td>
+                    <div class="ad-primary">{{ op.entityNo || '—' }}</div>
+                    <div v-if="op.entityTypeLabel" class="ad-sub">{{ op.entityTypeLabel }}</div>
+                  </td>
+                  <td><div class="ad-note-cell">{{ op.summary || '—' }}</div></td>
+                  <td><span class="ad-result" :class="op.result === 'success' ? 'ok' : 'fail'">{{ op.resultLabel }}</span></td>
+                </tr>
+                <tr v-if="opLogsLoading">
+                  <td colspan="7">
+                    <div class="ad-empty"><b>正在加载操作日志…</b></div>
+                  </td>
+                </tr>
+                <tr v-else-if="!opLogs.length">
+                  <td colspan="7">
+                    <div class="ad-empty">
+                      <b>暂无符合条件的操作日志</b>
+                      <span>调整模块或关键字筛选后再试。</span>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </template>
       </section>
     </div>
 
@@ -2157,7 +2949,7 @@ onMounted(async () => {
           </div>
 
           <div class="ad-form-note">
-            保存后立即生效，并自动写入主数据变更日志；编码类字段保存后不可修改。停用不会删除历史数据。
+            保存后立即生效，并自动写入主数据变更日志；编码类字段保存后不可修改。停用不会删除历史数据，未被业务引用的数据可删除且删除后不可恢复。
           </div>
         </div>
         <div class="ad-modal-foot">
@@ -2234,13 +3026,13 @@ onMounted(async () => {
       </div>
     </div>
 
-    <!-- 产品 CSV 导入弹层 -->
+    <!-- 产品 XLSX 导入弹层 -->
     <div v-if="importOpen" class="ad-modal-mask" @click.self="closeImport">
       <div class="ad-modal" role="dialog" aria-modal="true">
         <div class="ad-modal-head">
           <div>
             <div class="ad-modal-kicker">主数据维护 · 批量导入</div>
-            <h3>导入 CSV</h3>
+            <h3>导入 XLSX</h3>
             <p>批量导入产品主数据（物料编号、产品名、规格、单位）</p>
           </div>
           <button type="button" class="ad-x" aria-label="关闭" @click="closeImport">×</button>
@@ -2257,22 +3049,23 @@ onMounted(async () => {
             </ul>
           </div>
           <div class="ad-upload">
-            <div class="ad-upload-ico">CSV</div>
+            <div class="ad-upload-ico">XLSX</div>
             <div class="ad-upload-main">
-              <b>{{ importFileName || '选择 CSV 文件' }}</b>
-              <span>表头：物料编号,产品名,规格,单位；UTF-8 编码，逗号分隔，单次最多 200 条。</span>
+              <b>{{ importFileName || '选择 XLSX 文件' }}</b>
+              <span>读取第一个工作表；首行表头：物料编号、产品名、规格、单位；仅支持 .xlsx，单文件不超过 5MB，单次最多 200 条。</span>
             </div>
             <label class="btn">
               {{ importFileName ? '重新选择' : '选择文件' }}
-              <input type="file" accept=".csv,text/csv" hidden @change="onImportFile" />
+              <input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden @change="onImportFile" />
             </label>
           </div>
           <div class="ad-import-rules">
-            <b>导入规则：</b>物料编号唯一，重复编码会报错；产品名必填；规格与单位可空，单位默认“件”。导入后自动写入变更日志。
+            <b>导入规则：</b>物料编号唯一，重复编码会报错；产品名必填；规格与单位可空，单位默认“件”。请先下载 XLSX 模板填写，首个工作表、首行为表头；导入后自动写入变更日志。
           </div>
           <div class="ad-import-actions">
-            <button type="button" class="btn" @click="downloadTemplate">下载模板</button>
-            <span v-if="importRows.length" class="ad-count">已解析 {{ importRows.length }} 条</span>
+            <button type="button" class="btn" @click="downloadTemplate">下载 XLSX 模板</button>
+            <span v-if="importParsing" class="ad-count">正在解析文件…</span>
+            <span v-else-if="importRows.length" class="ad-count">已解析 {{ importRows.length }} 条</span>
           </div>
           <div v-if="importRows.length" class="ad-table-wrap">
             <table class="ad-table import-preview">
@@ -2301,14 +3094,14 @@ onMounted(async () => {
           </div>
         </div>
         <div class="ad-modal-foot">
-          <button type="button" class="btn" :disabled="importing" @click="closeImport">取消</button>
+          <button type="button" class="btn" :disabled="importing || importParsing" @click="closeImport">取消</button>
           <button
             type="button"
             class="btn primary"
-            :disabled="importing || !importRows.length || importDone"
+            :disabled="importing || importParsing || !importRows.length || importDone"
             @click="runImport"
           >
-            {{ importDone ? '已完成' : importing ? '导入中…' : '开始导入' }}
+            {{ importDone ? '已完成' : importing ? '导入中…' : importParsing ? '解析中…' : '开始导入' }}
           </button>
         </div>
       </div>
@@ -2419,6 +3212,40 @@ onMounted(async () => {
       </div>
     </div>
 
+    <!-- 删除确认弹层 -->
+    <div v-if="deleteOpen" class="ad-modal-mask" @click.self="closeDelete">
+      <div class="ad-modal confirm-modal" role="dialog" aria-modal="true" aria-label="删除确认">
+        <div class="ad-modal-head">
+          <div>
+            <div class="ad-modal-kicker">删除确认 · 不可恢复</div>
+            <h3>删除 {{ deleteTarget?.name }}</h3>
+            <p>
+              {{ deleteTarget?.tab === 'users' ? '账号' : formUnitFor(deleteTarget?.tab as MaintainTab) }}
+              · {{ deleteTarget?.code }}
+              <template v-if="deleteTarget?.meta"> · {{ deleteTarget.meta }}</template>
+            </p>
+          </div>
+          <button type="button" class="ad-x" aria-label="关闭" @click="closeDelete">×</button>
+        </div>
+        <div class="ad-modal-body">
+          <div class="ad-delete-warn">
+            <b>确认永久删除这条数据？</b>
+            <span>{{ deleteImpact }}</span>
+          </div>
+          <div v-if="deleteError" class="ad-alert danger">
+            <b>删除被拦截</b>
+            <span>{{ deleteError }}</span>
+          </div>
+        </div>
+        <div class="ad-modal-foot">
+          <button type="button" class="btn" :disabled="deleteBusy" @click="closeDelete">取消</button>
+          <button type="button" class="btn danger solid" :disabled="deleteBusy" @click="doDelete">
+            {{ deleteBusy ? '删除中…' : '确认删除' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div v-if="toastMsg" class="pc-toast" role="status">{{ toastMsg }}</div>
   </PcShell>
 </template>
@@ -2426,6 +3253,552 @@ onMounted(async () => {
 <style scoped>
 .confirm-modal {
   width: min(440px, 100%);
+}
+
+.btn.danger.solid {
+  background: var(--red);
+  border-color: var(--red);
+  color: #fff;
+}
+
+.btn.danger.solid:hover:not(:disabled) {
+  background: #9e2f27;
+  border-color: #9e2f27;
+}
+
+.ad-select {
+  width: auto;
+  min-width: 120px;
+  max-width: 220px;
+  height: 36px;
+  border: 1px solid #d5ddd1;
+  border-radius: 10px;
+  background: #fff;
+  padding: 0 10px;
+  color: #36433b;
+  font-size: 12.5px;
+  font-family: inherit;
+}
+
+.ad-select:focus {
+  outline: 2px solid rgba(15, 107, 87, 0.16);
+  border-color: #79ae99;
+}
+
+.ad-delete-warn {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 11px 12px;
+  border: 1px solid #f0cfcb;
+  border-radius: 11px;
+  background: #fdf3f2;
+  color: #7d2c25;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.ad-delete-warn b {
+  font-size: 13px;
+  color: #9e2f27;
+}
+
+.ad-delete-warn span {
+  color: #6b4a46;
+}
+
+/* ---------- 系统概览 ---------- */
+.ad-ov {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ad-ov-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ad-ov-card {
+  appearance: none;
+  text-align: left;
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 13px;
+  border: 1px solid #e1e8df;
+  border-radius: 13px;
+  background: #fbfcfa;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+}
+
+.ad-ov-card:hover {
+  border-color: #b8d1c3;
+  box-shadow: 0 5px 16px rgba(20, 54, 43, 0.08);
+  transform: translateY(-1px);
+}
+
+.ad-ov-card-label {
+  font-size: 12px;
+  color: #5c6b61;
+}
+
+.ad-ov-card b {
+  font-size: 24px;
+  line-height: 1.15;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.ad-ov-card small {
+  font-size: 11.2px;
+  color: #748176;
+  line-height: 1.4;
+}
+
+.ad-ov-card.tone-green b { color: #0f6b57; }
+.ad-ov-card.tone-teal b { color: #0d766d; }
+.ad-ov-card.tone-blue b { color: #2b5f8f; }
+.ad-ov-card.tone-amber b { color: #91600b; }
+.ad-ov-card.tone-red b { color: #a83a31; }
+.ad-ov-card.tone-purple b { color: #66419d; }
+.ad-ov-card.tone-slate b { color: #4a5b51; }
+.ad-ov-card.tone-indigo b { color: #394f9a; }
+
+.ad-ov-main,
+.ad-ov-lists {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.ad-ov-block {
+  padding: 14px;
+  border: 1px solid #e2e9df;
+  border-radius: 14px;
+  background: #fff;
+  min-width: 0;
+}
+
+.ad-ov-block.ad-ov-kd {
+  background: linear-gradient(135deg, #f7fbf8 0%, #f3f8f5 100%);
+  border-color: #d8e8de;
+}
+
+.ad-ov-block-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.ad-ov-block-head b {
+  display: block;
+  font-size: 13.5px;
+  color: var(--ink);
+  margin-bottom: 2px;
+}
+
+.ad-ov-block-head span {
+  display: block;
+  font-size: 11.8px;
+  color: #6c7a70;
+  line-height: 1.5;
+}
+
+.ad-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid #d5e4da;
+  background: #fff;
+  color: #3d5a4a;
+}
+
+.ad-sync-badge.hub {
+  background: #e7f5ee;
+  border-color: #bfe0cf;
+  color: #0e5c49;
+}
+
+.ad-sync-badge.mock {
+  background: #fff5e3;
+  border-color: #efdab4;
+  color: #8a5a09;
+}
+
+.ad-ov-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ad-ov-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 10px;
+  border: 1px solid #e5ece2;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.ad-ov-stats span {
+  font-size: 11.2px;
+  color: #6b7a70;
+}
+
+.ad-ov-stats b {
+  font-size: 19px;
+  line-height: 1.2;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.ad-ov-kd-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 10px 0;
+  font-size: 12px;
+  color: #526157;
+}
+
+.ad-ov-kd-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.ad-sync-live {
+  color: #0b6a56;
+  font-weight: 700;
+}
+
+.ad-sync-idle {
+  font-size: 12px;
+  color: #6e7c72;
+}
+
+.ad-ov-runs {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ad-ov-run {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid #ecf0ea;
+  border-radius: 9px;
+  background: #fbfcfa;
+}
+
+.ad-ov-run > div {
+  min-width: 0;
+}
+
+.ad-ov-run b {
+  display: block;
+  font-size: 12.3px;
+  color: #2f3e35;
+  line-height: 1.4;
+}
+
+.ad-ov-run small {
+  display: block;
+  font-size: 11.2px;
+  color: #748176;
+  line-height: 1.4;
+}
+
+.ad-run-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  font-style: normal;
+  white-space: nowrap;
+  border: 1px solid #dfe6dd;
+  background: #f4f6f2;
+  color: #526157;
+}
+
+.ad-run-status.on {
+  background: #e6f3ee;
+  color: #0b5c4a;
+  border-color: #c9e2d7;
+}
+
+.ad-run-status.failed {
+  background: #fdeceb;
+  color: #a53128;
+  border-color: #f2cfcb;
+}
+
+.ad-run-status.running {
+  background: #fff4df;
+  color: #8a5a09;
+  border-color: #f0dcb5;
+}
+
+.ad-ov-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ad-ov-feed-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 2px;
+  border-top: 1px solid #eef2ec;
+}
+
+.ad-ov-feed-item:first-child {
+  border-top: 0;
+}
+
+.ad-ov-feed-item > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.ad-ov-feed-item b {
+  display: block;
+  font-size: 12.4px;
+  color: #2f3e35;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.ad-ov-feed-item small {
+  display: block;
+  font-size: 11.3px;
+  color: #768378;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.ad-ov-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+  font-size: 11.8px;
+  color: #748176;
+}
+
+.ad-result {
+  flex: none;
+  display: inline-flex;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  border: 1px solid #dfe6dd;
+  background: #f4f6f2;
+  color: #526157;
+}
+
+.ad-result.ok {
+  background: #e6f3ee;
+  color: #0b5c4a;
+  border-color: #c9e2d7;
+}
+
+.ad-result.fail {
+  background: #fdeceb;
+  color: #a53128;
+  border-color: #f2cfcb;
+}
+
+/* ---------- 金蝶工单 ---------- */
+.ad-wo-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.ad-wo-search {
+  flex: 1;
+  min-width: 240px;
+  max-width: 380px;
+}
+
+.ad-pager-bar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.wo-table th:nth-child(1) { min-width: 150px; }
+.wo-table th:nth-child(2) { min-width: 200px; }
+.wo-table th:nth-child(3) { min-width: 100px; }
+.wo-table th:nth-child(6),
+.wo-table th:nth-child(7) { min-width: 96px; }
+
+/* ---------- 金蝶同步中心 ---------- */
+.ad-sync-hero {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 15px 16px;
+  margin-bottom: 12px;
+  border: 1px solid #d6e7dc;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #f4faf6 0%, #eef7f1 100%);
+}
+
+.ad-sync-hero-main {
+  min-width: 0;
+}
+
+.ad-sync-hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.ad-sync-hero-main h4 {
+  margin: 0 0 5px;
+  font-size: 16px;
+  color: var(--ink);
+}
+
+.ad-sync-hero-main p {
+  margin: 0;
+  font-size: 12.3px;
+  line-height: 1.65;
+  color: #53645a;
+  max-width: 760px;
+}
+
+.ad-sync-hero-side {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-end;
+  text-align: right;
+  padding-left: 14px;
+  border-left: 1px solid #d5e6db;
+}
+
+.ad-sync-hero-side span {
+  font-size: 11.3px;
+  color: #6c7b70;
+}
+
+.ad-sync-hero-side b {
+  font-size: 13px;
+  color: #1d4b3d;
+  font-variant-numeric: tabular-nums;
+}
+
+.ad-sync-hero-side small {
+  font-size: 11.2px;
+  color: #748176;
+}
+
+.ad-sync-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 8px;
+  margin: 10px 0 12px;
+}
+
+.ad-sync-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 11px;
+  border: 1px solid #e4ebe1;
+  border-radius: 10px;
+  background: #fbfcfa;
+}
+
+.ad-sync-grid span {
+  font-size: 11.2px;
+  color: #6d7b71;
+}
+
+.ad-sync-grid b {
+  font-size: 12.4px;
+  color: #2e3d34;
+  line-height: 1.45;
+  font-weight: 650;
+}
+
+.sync-table td {
+  white-space: nowrap;
+}
+
+.sync-table th:last-child,
+.sync-table td:last-child {
+  white-space: normal;
+}
+
+.ad-empty.small {
+  padding: 16px 12px;
+}
+
+@media (max-width: 980px) {
+  .ad-ov-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ad-ov-main,
+  .ad-ov-lists {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ad-select {
+    max-width: none;
+  }
+
+  .ad-ov-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ad-sync-hero {
+    flex-direction: column;
+  }
+
+  .ad-sync-hero-side {
+    align-items: flex-start;
+    text-align: left;
+    padding-left: 0;
+    border-left: 0;
+    border-top: 1px solid #d5e6db;
+    padding-top: 10px;
+    width: 100%;
+  }
 }
 
 .ad-role-block {

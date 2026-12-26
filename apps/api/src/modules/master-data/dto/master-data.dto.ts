@@ -257,6 +257,65 @@ export class KingdeeOrdersQueryDto {
   query?: string;
 }
 
+export class KingdeeWorkOrdersQueryDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  query?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  workshop?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(8)
+  status?: string;
+
+  @IsOptional()
+  @IsIn(['mes', 'all'])
+  scope?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  pageSize?: number;
+}
+
+export class OperationLogsQueryDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  query?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  module?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  pageSize?: number;
+}
+
 // ---------- 人员与角色权限 ----------
 export class CreateUserDto {
   @IsString()

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import { AuthUser, CurrentUser, Roles } from '../../common/auth/auth-user';
 import { MasterDataService } from './master-data.service';
 import {
@@ -11,6 +11,7 @@ import {
   CreateProductDto,
   CreateUserDto,
   CreateWarehouseDto,
+  OperationLogsQueryDto,
   UpdateDefectCodeDto,
   UpdateExceptionCodeDto,
   UpdateMachineDto,
@@ -34,6 +35,18 @@ export class MasterDataController {
   @Get('bootstrap')
   bootstrap(): Promise<Record<string, unknown>> {
     return this.service.bootstrap();
+  }
+
+  @Get('overview')
+  @Roles('admin')
+  overview(): Promise<Record<string, unknown>> {
+    return this.service.overview();
+  }
+
+  @Get('operation-logs')
+  @Roles('admin')
+  operationLogs(@Query() q: OperationLogsQueryDto): Promise<Record<string, unknown>> {
+    return this.service.listOperationLogs(q);
   }
 
   // ---- 产品 ----
@@ -64,6 +77,12 @@ export class MasterDataController {
   @Roles('admin')
   disableProduct(@Param('id') id: string, @CurrentUser() user: AuthUser): Promise<unknown> {
     return this.service.setProductEnabled(id, false, user);
+  }
+
+  @Delete('products/:id')
+  @Roles('admin')
+  deleteProduct(@Param('id') id: string, @CurrentUser() user: AuthUser): Promise<Record<string, unknown>> {
+    return this.service.deleteProduct(id, user);
   }
 
   // ---- 工序 ----
@@ -98,6 +117,12 @@ export class MasterDataController {
   @Roles('admin')
   disableProcess(@Param('id') id: string, @CurrentUser() user: AuthUser): Promise<unknown> {
     return this.service.setProcessEnabled(id, false, user);
+  }
+
+  @Delete('processes/:id')
+  @Roles('admin')
+  deleteProcess(@Param('id') id: string, @CurrentUser() user: AuthUser): Promise<Record<string, unknown>> {
+    return this.service.deleteProcess(id, user);
   }
 
   // ---- 机台/线体 ----
@@ -142,6 +167,12 @@ export class MasterDataController {
     return this.service.setMachineEnabled(id, false, user);
   }
 
+  @Delete('machines/:id')
+  @Roles('admin')
+  deleteMachine(@Param('id') id: string, @CurrentUser() user: AuthUser): Promise<Record<string, unknown>> {
+    return this.service.deleteMachine(id, user);
+  }
+
   // ---- 仓库 ----
   @Get('warehouses')
   listWarehouses(@Query('enabled') enabled?: string, @Query('query') query?: string): Promise<unknown[]> {
@@ -170,6 +201,12 @@ export class MasterDataController {
   @Roles('admin')
   disableWarehouse(@Param('id') id: string, @CurrentUser() user: AuthUser): Promise<unknown> {
     return this.service.setWarehouseEnabled(id, false, user);
+  }
+
+  @Delete('warehouses/:id')
+  @Roles('admin')
+  deleteWarehouse(@Param('id') id: string, @CurrentUser() user: AuthUser): Promise<Record<string, unknown>> {
+    return this.service.deleteWarehouse(id, user);
   }
 
   // ---- 不良代码 ----
@@ -202,6 +239,12 @@ export class MasterDataController {
     return this.service.setDefectCodeEnabled(id, false, user);
   }
 
+  @Delete('defect-codes/:id')
+  @Roles('admin')
+  deleteDefectCode(@Param('id') id: string, @CurrentUser() user: AuthUser): Promise<Record<string, unknown>> {
+    return this.service.deleteDefectCode(id, user);
+  }
+
   // ---- 异常代码 ----
   @Get('exception-codes')
   listExceptionCodes(@Query('enabled') enabled?: string, @Query('query') query?: string): Promise<unknown[]> {
@@ -230,6 +273,12 @@ export class MasterDataController {
   @Roles('admin')
   disableExceptionCode(@Param('id') id: string, @CurrentUser() user: AuthUser): Promise<unknown> {
     return this.service.setExceptionCodeEnabled(id, false, user);
+  }
+
+  @Delete('exception-codes/:id')
+  @Roles('admin')
+  deleteExceptionCode(@Param('id') id: string, @CurrentUser() user: AuthUser): Promise<Record<string, unknown>> {
+    return this.service.deleteExceptionCode(id, user);
   }
 
   // ---- 变更记录 ----
@@ -292,5 +341,11 @@ export class MasterDataController {
   @Roles('admin')
   disableUser(@Param('id') id: string, @CurrentUser() user: AuthUser): Promise<unknown> {
     return this.service.setUserEnabled(id, false, user);
+  }
+
+  @Delete('users/:id')
+  @Roles('admin')
+  deleteUser(@Param('id') id: string, @CurrentUser() user: AuthUser): Promise<Record<string, unknown>> {
+    return this.service.deleteUser(id, user);
   }
 }
