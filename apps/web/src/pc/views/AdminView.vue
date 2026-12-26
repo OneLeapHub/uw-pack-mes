@@ -5,6 +5,7 @@ import {
   kingdeeAdminApi,
   masterDataApi,
   type AdminOverview,
+  type BootstrapData,
   type DefectCode,
   type ExceptionCode,
   type KingdeeSyncRun,
@@ -21,6 +22,7 @@ import {
   type Warehouse,
 } from '@/shared/api/masterData';
 import { ApiError, http } from '@/shared/api/http';
+import { useAutoRefresh } from '@/shared/composables/useAutoRefresh';
 import { useSessionStore } from '@/shared/stores/session';
 import {
   downloadXlsx,
@@ -294,17 +296,20 @@ function tabCount(key: TabKey): number | null {
 }
 
 // ---------- 数据加载 ----------
+function applyBootstrap(data: BootstrapData): void {
+  products.value = data.products;
+  processes.value = data.processes;
+  machines.value = data.machines;
+  warehouses.value = data.warehouses;
+  defects.value = data.defectCodes;
+  exceptions.value = data.exceptionCodes;
+}
+
 async function loadBootstrap(): Promise<void> {
   loading.value = true;
   loadError.value = '';
   try {
-    const data = await masterDataApi.bootstrap();
-    products.value = data.products;
-    processes.value = data.processes;
-    machines.value = data.machines;
-    warehouses.value = data.warehouses;
-    defects.value = data.defectCodes;
-    exceptions.value = data.exceptionCodes;
+    applyBootstrap(await masterDataApi.bootstrap());
   } catch (error) {
     loadError.value = error instanceof ApiError ? error.message : '加载主数据失败';
   } finally {
@@ -312,14 +317,18 @@ async function loadBootstrap(): Promise<void> {
   }
 }
 
-async function loadUsers(): Promise<void> {
-  usersLoading.value = true;
+async function loadUsers(silent = false): Promise<boolean> {
+  if (!silent) usersLoading.value = true;
   try {
     users.value = await masterDataApi.users();
+    const maxPage = Math.max(1, Math.ceil(filteredUsers.value.length / USERS_PAGE_SIZE));
+    if (userPage.value > maxPage) userPage.value = maxPage;
+    return true;
   } catch (error) {
-    toast(error instanceof ApiError ? error.message : '加载人员权限失败');
+    if (!silent) toast(error instanceof ApiError ? error.message : '加载人员权限失败');
+    return false;
   } finally {
-    usersLoading.value = false;
+    if (!silent) usersLoading.value = false;
   }
 }
 
@@ -340,22 +349,33 @@ async function loadLogsTotal(): Promise<void> {
   }
 }
 
-async function loadLogs(page = logsPage.value): Promise<void> {
-  logsLoading.value = true;
+async function loadLogs(page = logsPage.value, silent = false): Promise<boolean> {
+  if (!silent) logsLoading.value = true;
   try {
-    const data = await masterDataApi.changeLogs({
+    let data = await masterDataApi.changeLogs({
       entityType: logType.value === 'all' ? undefined : logType.value,
       query: logQ.value.trim() || undefined,
       page,
       pageSize: LOG_PAGE_SIZE,
     });
+    const maxPage = Math.max(1, Math.ceil(data.total / LOG_PAGE_SIZE));
+    if (page > maxPage) {
+      data = await masterDataApi.changeLogs({
+        entityType: logType.value === 'all' ? undefined : logType.value,
+        query: logQ.value.trim() || undefined,
+        page: maxPage,
+        pageSize: LOG_PAGE_SIZE,
+      });
+    }
     logs.value = data.list;
     logsTotal.value = data.total;
-    logsPage.value = page;
+    logsPage.value = data.page;
+    return true;
   } catch (error) {
-    toast(error instanceof ApiError ? error.message : '加载变更记录失败');
+    if (!silent) toast(error instanceof ApiError ? error.message : '加载变更记录失败');
+    return false;
   } finally {
-    logsLoading.value = false;
+    if (!silent) logsLoading.value = false;
   }
 }
 
@@ -366,18 +386,20 @@ watch([logQ, logType], () => {
   logSearchTimer = setTimeout(() => void loadLogs(1), 220);
 });
 
-async function loadOverview(silent = false): Promise<void> {
+async function loadOverview(silent = false): Promise<boolean> {
   if (!silent) overviewLoading.value = true;
   try {
     overview.value = await masterDataApi.overview();
+    return true;
   } catch (error) {
     if (!silent) toast(error instanceof ApiError ? error.message : '加载系统概览失败');
+    return false;
   } finally {
     if (!silent) overviewLoading.value = false;
   }
 }
 
-async function loadWorkOrders(page = woPage.value, silent = false): Promise<void> {
+async function loadWorkOrders(page = woPage.value, silent = false): Promise<boolean> {
   if (!silent) woLoading.value = true;
   try {
     const data = await kingdeeAdminApi.workOrders({
@@ -390,19 +412,23 @@ async function loadWorkOrders(page = woPage.value, silent = false): Promise<void
     });
     woData.value = data;
     woPage.value = data.page;
+    return true;
   } catch (error) {
     if (!silent) toast(error instanceof ApiError ? error.message : '加载金蝶工单失败');
+    return false;
   } finally {
     if (!silent) woLoading.value = false;
   }
 }
 
-async function loadSyncStatus(silent = false): Promise<void> {
+async function loadSyncStatus(silent = false): Promise<boolean> {
   if (!silent) syncStatusLoading.value = true;
   try {
     syncStatus.value = await kingdeeAdminApi.syncStatus();
+    return true;
   } catch (error) {
     if (!silent) toast(error instanceof ApiError ? error.message : '加载金蝶同步状态失败');
+    return false;
   } finally {
     if (!silent) syncStatusLoading.value = false;
   }
@@ -431,7 +457,7 @@ async function triggerKingdeeSync(): Promise<void> {
   }
 }
 
-async function loadOperationLogs(page = opLogsPage.value, silent = false): Promise<void> {
+async function loadOperationLogs(page = opLogsPage.value, silent = false): Promise<boolean> {
   if (!silent) opLogsLoading.value = true;
   try {
     const data = await masterDataApi.operationLogs({
@@ -443,8 +469,10 @@ async function loadOperationLogs(page = opLogsPage.value, silent = false): Promi
     opLogs.value = data.list;
     opLogsTotal.value = data.total;
     opLogsPage.value = data.page;
+    return true;
   } catch (error) {
     if (!silent) toast(error instanceof ApiError ? error.message : '加载操作日志失败');
+    return false;
   } finally {
     if (!silent) opLogsLoading.value = false;
   }
@@ -495,7 +523,6 @@ function syncRunDuration(run: KingdeeSyncRun): string {
 
 let woSearchTimer: ReturnType<typeof setTimeout> | undefined;
 let opSearchTimer: ReturnType<typeof setTimeout> | undefined;
-let overviewTimer: ReturnType<typeof setInterval> | undefined;
 
 watch([woScope, woWorkshop, woStatus], () => {
   woPage.value = 1;
@@ -1675,41 +1702,158 @@ async function exportLogs(): Promise<void> {
   }
 }
 
-async function pollOverview(): Promise<void> {
-  if (
-    document.hidden ||
+function isAdminPollPaused(): boolean {
+  return (
+    loading.value ||
     overviewLoading.value ||
+    woLoading.value ||
+    syncStatusLoading.value ||
+    opLogsLoading.value ||
+    logsLoading.value ||
+    usersLoading.value ||
     syncing.value ||
     saving.value ||
     importing.value ||
+    importParsing.value ||
+    confirmBusy.value ||
+    deleteBusy.value ||
+    userSaving.value ||
+    userConfirmBusy.value ||
     formOpen.value ||
-    importOpen.value ||
+    confirmOpen.value ||
+    deleteOpen.value ||
+    rowLogOpen.value ||
     userModalOpen.value ||
-    deleteOpen.value
-  ) {
-    return;
-  }
+    userConfirmOpen.value ||
+    importOpen.value
+  );
+}
+
+async function silentRefreshActiveTab(): Promise<boolean> {
+  if (isAdminPollPaused()) return true;
+  const tab = activeTab.value;
   try {
-    const prevProductTotal = products.value.length;
-    const ov = await masterDataApi.overview();
-    overview.value = ov;
-    if (ov.counts.products.total !== prevProductTotal) await loadBootstrap();
-    if (isWorkOrders.value && !woLoading.value) await loadWorkOrders(woPage.value, true);
-    if (isSync.value && !syncStatusLoading.value) await loadSyncStatus(true);
-    if (isOpLogs.value && !opLogsLoading.value) await loadOperationLogs(opLogsPage.value, true);
-    if (isLogs.value && !logsLoading.value) await loadLogs(logsPage.value);
+    if (tab === 'overview') {
+      const ov = await masterDataApi.overview();
+      if (activeTab.value !== tab || isAdminPollPaused()) return true;
+      overview.value = ov;
+      const c = ov.counts;
+      if (
+        c.products.total !== products.value.length ||
+        c.processes.total !== processes.value.length ||
+        c.machines.total !== machines.value.length ||
+        c.warehouses.total !== warehouses.value.length ||
+        c.defects.total !== defects.value.length ||
+        c.exceptions.total !== exceptions.value.length
+      ) {
+        const boot = await masterDataApi.bootstrap();
+        if (activeTab.value !== tab || isAdminPollPaused()) return true;
+        applyBootstrap(boot);
+      }
+      return true;
+    }
+    if (isDictionaryTab.value) {
+      const boot = await masterDataApi.bootstrap();
+      if (isAdminPollPaused() || !isDictionaryTab.value) return true;
+      applyBootstrap(boot);
+      if (loadError.value) loadError.value = '';
+      const t = activeTab.value as MaintainTab;
+      const maxPage = Math.max(1, Math.ceil(filteredList.value.length / PAGE_SIZE));
+      if (pages[t] > maxPage) pages[t] = maxPage;
+      return true;
+    }
+    if (tab === 'users') {
+      const data = await masterDataApi.users();
+      if (activeTab.value !== tab || isAdminPollPaused()) return true;
+      users.value = data;
+      const maxPage = Math.max(1, Math.ceil(filteredUsers.value.length / USERS_PAGE_SIZE));
+      if (userPage.value > maxPage) userPage.value = maxPage;
+      return true;
+    }
+    if (tab === 'logs') {
+      const page = logsPage.value;
+      const entityType = logType.value === 'all' ? undefined : logType.value;
+      const query = logQ.value.trim() || undefined;
+      let data = await masterDataApi.changeLogs({ entityType, query, page, pageSize: LOG_PAGE_SIZE });
+      if (activeTab.value !== tab || isAdminPollPaused()) return true;
+      if ((logType.value === 'all' ? undefined : logType.value) !== entityType) return true;
+      if ((logQ.value.trim() || undefined) !== query) return true;
+      const maxPage = Math.max(1, Math.ceil(data.total / LOG_PAGE_SIZE));
+      if (page > maxPage) {
+        data = await masterDataApi.changeLogs({ entityType, query, page: maxPage, pageSize: LOG_PAGE_SIZE });
+        if (activeTab.value !== tab || isAdminPollPaused()) return true;
+      }
+      logs.value = data.list;
+      logsTotal.value = data.total;
+      logsPage.value = data.page;
+      return true;
+    }
+    if (tab === 'workorders') {
+      const page = woPage.value;
+      const snapshot = `${woScope.value}|${woWorkshop.value}|${woStatus.value}|${woQ.value.trim()}|${page}`;
+      let data = await kingdeeAdminApi.workOrders({
+        query: woQ.value.trim() || undefined,
+        workshop: woWorkshop.value || undefined,
+        status: woStatus.value || undefined,
+        scope: woScope.value,
+        page,
+        pageSize: WO_PAGE_SIZE,
+      });
+      if (activeTab.value !== tab || isAdminPollPaused()) return true;
+      if (`${woScope.value}|${woWorkshop.value}|${woStatus.value}|${woQ.value.trim()}|${woPage.value}` !== snapshot) return true;
+      const maxPage = Math.max(1, Math.ceil(data.total / WO_PAGE_SIZE));
+      if (page > maxPage) {
+        data = await kingdeeAdminApi.workOrders({
+          query: woQ.value.trim() || undefined,
+          workshop: woWorkshop.value || undefined,
+          status: woStatus.value || undefined,
+          scope: woScope.value,
+          page: maxPage,
+          pageSize: WO_PAGE_SIZE,
+        });
+        if (activeTab.value !== tab || isAdminPollPaused()) return true;
+      }
+      woData.value = data;
+      woPage.value = data.page;
+      return true;
+    }
+    if (tab === 'sync') {
+      const data = await kingdeeAdminApi.syncStatus();
+      if (activeTab.value !== tab || isAdminPollPaused()) return true;
+      syncStatus.value = data;
+      return true;
+    }
+    if (tab === 'oplogs') {
+      const page = opLogsPage.value;
+      const module = opLogModule.value === 'all' ? undefined : opLogModule.value;
+      const query = opLogQ.value.trim() || undefined;
+      let data = await masterDataApi.operationLogs({ module, query, page, pageSize: OPLOG_PAGE_SIZE });
+      if (activeTab.value !== tab || isAdminPollPaused()) return true;
+      if ((opLogModule.value === 'all' ? undefined : opLogModule.value) !== module) return true;
+      if ((opLogQ.value.trim() || undefined) !== query) return true;
+      const maxPage = Math.max(1, Math.ceil(data.total / OPLOG_PAGE_SIZE));
+      if (page > maxPage) {
+        data = await masterDataApi.operationLogs({ module, query, page: maxPage, pageSize: OPLOG_PAGE_SIZE });
+        if (activeTab.value !== tab || isAdminPollPaused()) return true;
+      }
+      opLogs.value = data.list;
+      opLogsTotal.value = data.total;
+      opLogsPage.value = data.page;
+      return true;
+    }
+    return true;
   } catch {
-    /* 轮询失败不打断当前操作，下一轮重试 */
+    return false;
   }
 }
 
+useAutoRefresh(silentRefreshActiveTab, { isPaused: isAdminPollPaused });
+
 onMounted(async () => {
   await Promise.all([loadBootstrap(), loadLogsTotal(), loadHealth(), loadUsers(), loadRoles(), loadOverview()]);
-  overviewTimer = setInterval(() => void pollOverview(), 20000);
 });
 
 onBeforeUnmount(() => {
-  if (overviewTimer) clearInterval(overviewTimer);
   if (toastTimer) clearTimeout(toastTimer);
   if (woSearchTimer) clearTimeout(woSearchTimer);
   if (opSearchTimer) clearTimeout(opSearchTimer);

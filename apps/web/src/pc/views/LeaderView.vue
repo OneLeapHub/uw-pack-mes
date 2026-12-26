@@ -12,6 +12,7 @@ import {
 } from '@/shared/api/leader';
 import { returnsApi, type ReturnOrderView, type ReturnsOverview } from '@/shared/api/returns';
 import { rtOriginLine, rtStage, rtStagePill } from '@/shared/composables/useReturns';
+import { useAutoRefresh } from '@/shared/composables/useAutoRefresh';
 
 type TabKey = 'work' | 'attendance' | 'rework';
 type ModalKind = 'return' | 'withdraw' | 'complete';
@@ -574,6 +575,71 @@ onMounted(async () => {
   window.addEventListener('keydown', onKeydown);
   await load();
 });
+
+function hasPendingDispatchDraft(): boolean {
+  return (
+    String(form.plannedQty ?? '').trim() !== '' ||
+    !!form.smallProc.trim() ||
+    !!form.planTime.trim() ||
+    !!form.note.trim() ||
+    form.isInsert
+  );
+}
+
+function hasPendingReworkDraft(): boolean {
+  return (
+    Object.values(rtAssignee).some((v) => !!String(v || '').trim()) ||
+    Object.values(rtRemark).some((v) => !!String(v || '').trim())
+  );
+}
+
+function isPollPaused(): boolean {
+  return (
+    loading.value ||
+    !!busyAction.value ||
+    modalBusy.value ||
+    !!modal.value ||
+    !!rtCancelTarget.value ||
+    rtCancelBusy.value ||
+    !!rtBusy.value ||
+    hasPendingDispatchDraft() ||
+    (activeTab.value === 'rework' && hasPendingReworkDraft())
+  );
+}
+
+function isReworkTab(): boolean {
+  return activeTab.value === 'rework';
+}
+
+async function silentRefresh(): Promise<boolean> {
+  if (isPollPaused()) return true;
+  if (isReworkTab()) {
+    try {
+      const data = await returnsApi.overview();
+      if (isPollPaused() || !isReworkTab()) return true;
+      rt.value = data;
+      for (const r of data.returns) {
+        if (rtAssignee[r.id] === undefined) rtAssignee[r.id] = '';
+        if (rtRemark[r.id] === undefined) rtRemark[r.id] = '';
+      }
+      if (rtLoadError.value) rtLoadError.value = '';
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    const data = await leaderApi.overview();
+    if (isPollPaused() || isReworkTab()) return true;
+    applyOverview(data);
+    if (loadError.value) loadError.value = '';
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+useAutoRefresh(silentRefresh, { isPaused: isPollPaused });
 
 onBeforeUnmount(() => {
   document.body.classList.remove('hb-blue', 'hb-leader');

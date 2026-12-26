@@ -1,6 +1,7 @@
 import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 import '@/shared/styles/tokens.css';
+import '@/shared/styles/autoRefresh.css';
 import './styles/v05_common.css';
 import './styles/v05_h5.css';
 import './styles/h5-shell.css';

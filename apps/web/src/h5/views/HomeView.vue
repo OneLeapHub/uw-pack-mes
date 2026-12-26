@@ -11,6 +11,7 @@ import {
   type WorkerOverview,
   type WorkerTask,
 } from '@/shared/api/worker';
+import { useAutoRefresh } from '@/shared/composables/useAutoRefresh';
 
 type SheetKind =
   | ''
@@ -1178,6 +1179,31 @@ async function startRework(id: string, no: string): Promise<void> {
 async function finishRework(id: string, no: string): Promise<void> {
   await runAction(() => workerApi.finishRework(id), `已完成返工任务 ${no}`);
 }
+
+function isPollPaused(): boolean {
+  return loading.value || busy.value || !!confirmState.value || !!sheet.value;
+}
+
+async function silentRefresh(): Promise<boolean> {
+  if (isPollPaused()) return true;
+  if (!sessionUser.value || sessionUser.value.roleCode !== 'worker') return true;
+  try {
+    const data = await workerApi.overview();
+    if (isPollPaused()) return true;
+    if (!sessionUser.value || sessionUser.value.roleCode !== 'worker') return true;
+    ov.value = data;
+    if (loadError.value) loadError.value = '';
+    return true;
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) {
+      await router.replace('/h5/login');
+      return false;
+    }
+    return false;
+  }
+}
+
+useAutoRefresh(silentRefresh, { isPaused: isPollPaused });
 
 onMounted(async () => {
   await session.ensureLoaded();

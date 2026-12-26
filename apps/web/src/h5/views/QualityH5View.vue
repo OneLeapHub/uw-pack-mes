@@ -20,6 +20,7 @@ import {
   qcTaskMeta,
   qcWaitText,
 } from '@/shared/composables/useQuality';
+import { useAutoRefresh } from '@/shared/composables/useAutoRefresh';
 
 const router = useRouter();
 const session = useSessionStore();
@@ -536,6 +537,28 @@ async function load(): Promise<void> {
     loading.value = false;
   }
 }
+
+function isPollPaused(): boolean {
+  return loading.value || busy.value || !!sheet.value;
+}
+
+async function silentRefresh(): Promise<boolean> {
+  if (isPollPaused()) return true;
+  try {
+    const data = await qualityApi.overview();
+    if (isPollPaused()) return true;
+    ov.value = data;
+    if (loadError.value) loadError.value = '';
+    return true;
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) {
+      await router.replace('/h5/login');
+    }
+    return false;
+  }
+}
+
+useAutoRefresh(silentRefresh, { isPaused: isPollPaused });
 
 onMounted(() => {
   void load();

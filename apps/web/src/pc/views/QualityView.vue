@@ -24,6 +24,7 @@ import {
 } from '@/shared/composables/useQuality';
 import { returnsApi, type ReturnOrderView, type ReturnsOverview } from '@/shared/api/returns';
 import { rtOriginLine, rtStage, rtStagePill, rtTaskLabel } from '@/shared/composables/useReturns';
+import { useAutoRefresh } from '@/shared/composables/useAutoRefresh';
 
 const router = useRouter();
 const session = useSessionStore();
@@ -363,6 +364,40 @@ async function load(): Promise<void> {
 }
 
 const userLine = computed(() => `${session.user?.name ?? '孙七'} · 品质 · PC / H5`);
+
+function isPollPaused(): boolean {
+  return loading.value || busy.value || rtCancelBusy.value || !!rtCancelTarget.value;
+}
+
+function applyReturnsSilent(data: ReturnsOverview): void {
+  rt.value = data;
+  if (rtTaskId.value && !data.eligibleTasks.some((t) => t.id === rtTaskId.value)) rtTaskId.value = '';
+}
+
+async function silentRefresh(): Promise<boolean> {
+  if (isPollPaused()) return true;
+  let ok = true;
+  try {
+    const data = await qualityApi.overview();
+    if (isPollPaused()) return true;
+    ov.value = data;
+    syncDrafts(data);
+    if (loadError.value) loadError.value = '';
+  } catch {
+    ok = false;
+  }
+  if (isPollPaused()) return true;
+  try {
+    const data = await returnsApi.overview();
+    if (isPollPaused()) return true;
+    applyReturnsSilent(data);
+  } catch {
+    ok = false;
+  }
+  return ok;
+}
+
+useAutoRefresh(silentRefresh, { isPaused: isPollPaused });
 
 onMounted(() => {
   void load();

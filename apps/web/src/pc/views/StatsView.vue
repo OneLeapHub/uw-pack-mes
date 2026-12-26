@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import PcShell from '../components/PcShell.vue';
 import { statsApi, type StatsAttendance, type StatsOverview, type StatsReport, type StatsReportLedgerRow } from '@/shared/api/stats';
 import { downloadXlsx, safeFileName, safeSheetName, type XlsxSheet } from '@/shared/utils/xlsx';
+import { useAutoRefresh } from '@/shared/composables/useAutoRefresh';
 
 type TabKey = 'work' | 'review' | 'report' | 'attendance' | 'ledgers';
 type ReviewFilter = 'leader' | 'pending' | 'reviewed' | 'all';
@@ -1359,6 +1360,34 @@ function onMountedInit(): void {
   window.addEventListener('keydown', onKeydown);
 }
 onMounted(onMountedInit);
+
+function isPollPaused(): boolean {
+  return (
+    loading.value ||
+    busy.value ||
+    !!modal.value ||
+    !!attnDetail.value ||
+    Object.keys(inlineQty.value).length > 0 ||
+    Object.keys(inlineReason.value).length > 0
+  );
+}
+
+async function silentRefresh(): Promise<boolean> {
+  if (isPollPaused()) return true;
+  try {
+    const data = await statsApi.overview();
+    if (isPollPaused()) return true;
+    ov.value = data;
+    if (!rlDate.value) rlDate.value = data.date;
+    if (loadError.value) loadError.value = '';
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+useAutoRefresh(silentRefresh, { isPaused: isPollPaused });
+
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown);
   if (toastTimer) clearTimeout(toastTimer);

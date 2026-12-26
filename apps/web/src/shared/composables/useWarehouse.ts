@@ -7,6 +7,7 @@ import {
   type WarehouseWmsState,
 } from '@/shared/api/warehouse';
 import { downloadXlsx } from '@/shared/utils/xlsx';
+import { useAutoRefresh } from '@/shared/composables/useAutoRefresh';
 
 export type WhTab = 'confirm' | 'wms';
 export type WhFilter = 'all' | 'pendingGen' | 'pendingEnter' | 'entered' | 'diff';
@@ -273,6 +274,26 @@ export function useWarehouse() {
       loading.value = false;
     }
   }
+
+  function isPollPaused(): boolean {
+    return loading.value || busy.value || !!sheet.value;
+  }
+
+  async function silentRefresh(): Promise<boolean> {
+    if (isPollPaused()) return true;
+    try {
+      const data = await warehouseApi.overview();
+      if (isPollPaused()) return true;
+      ov.value = data;
+      normalizeAfterOverview();
+      if (loadError.value) loadError.value = '';
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  useAutoRefresh(silentRefresh, { isPaused: isPollPaused });
 
   // ---------- 页签 / 筛选 / 批次 ----------
   function pruneSelection(): void {

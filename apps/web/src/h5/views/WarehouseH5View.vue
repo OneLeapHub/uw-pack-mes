@@ -5,6 +5,7 @@ import WarehouseSheet from '@/shared/components/WarehouseSheet.vue';
 import { ApiError } from '@/shared/api/http';
 import { returnsApi, type ReturnOrderView, type ReturnsOverview } from '@/shared/api/returns';
 import { rtOriginLine, rtStage, rtStagePill } from '@/shared/composables/useReturns';
+import { useAutoRefresh } from '@/shared/composables/useAutoRefresh';
 
 const wh = reactive(useWarehouse());
 
@@ -159,6 +160,25 @@ watch(
     if (t === 'wms') rtTab.value = false;
   },
 );
+
+function isReturnsPollPaused(): boolean {
+  return rtLoading.value || rtBusy.value || rtRejectBusy.value || !!rtModal.value || !!rtRejectModal.value;
+}
+
+async function silentRefreshReturns(): Promise<boolean> {
+  if (!rtTab.value || isReturnsPollPaused()) return true;
+  try {
+    const data = await returnsApi.overview();
+    if (!rtTab.value || isReturnsPollPaused()) return true;
+    rt.value = data;
+    if (rtLoadError.value) rtLoadError.value = '';
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+useAutoRefresh(silentRefreshReturns, { isPaused: isReturnsPollPaused });
 
 onMounted(() => {
   void wh.load();

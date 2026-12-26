@@ -1,4 +1,5 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { useAutoRefresh } from '@/shared/composables/useAutoRefresh';
 import {
   managerApi,
   type ManagerException,
@@ -198,6 +199,30 @@ async function load(): Promise<void> {
     loadError.value = errMsg(e);
   } finally {
     loading.value = false;
+  }
+}
+
+function isPollPaused(): boolean {
+  return (
+    loading.value ||
+    busy.value ||
+    syncing.value ||
+    confirmBusy.value ||
+    !!modal.value ||
+    !!confirm.value
+  );
+}
+
+async function silentRefresh(): Promise<boolean> {
+  if (isPollPaused()) return true;
+  try {
+    const data = await managerApi.overview();
+    if (isPollPaused()) return true;
+    ov.value = data;
+    if (loadError.value) loadError.value = '';
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -1123,6 +1148,7 @@ onUnmounted(() => {
   if (toastTimer) clearTimeout(toastTimer);
 });
 
+useAutoRefresh(silentRefresh, { isPaused: isPollPaused });
 
   return {
     WS_LIST,
