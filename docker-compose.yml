@@ -35,6 +35,8 @@ services:
       MES_API_PORT: "3102"
       HUB_DAILY_SYNC_ENABLED: "true"
       KINGDEE_MODE: mock
+      # 产线实测前一次性清理业务/测试数据（成功后写持久化标记，重复部署不会再次清理）
+      MES_BUSINESS_CLEANUP_TAG: "line-test-20261226"
     volumes:
       - ./data:/app/data
     healthcheck:

@@ -63,6 +63,7 @@ let adapterChild = null;
 let apiChild = null;
 /** @type {import('node:child_process').ChildProcess | null} */
 let mariadbChild = null;
+let mysqlClientBin = null;
 
 // 运行期诊断（/__diag，只暴露引导阶段与最近子进程日志，不含任何环境变量/凭证）
 const diagLines = [];
@@ -71,6 +72,7 @@ const bootstrapState = {
   attempts: 0,
   lastError: '',
   seeded: null,
+  businessCleanup: 'pending',
   apiStarts: 0,
   apiPid: null,
   updatedAt: new Date().toISOString(),
@@ -232,6 +234,7 @@ async function startEmbeddedMariaDb() {
   if (!serverBin || !clientBin) {
     throw new Error(`镜像内未找到 MariaDB 可执行文件（server=${serverBin || '缺失'} client=${clientBin || '缺失'}）`);
   }
+  mysqlClientBin = clientBin;
   const initialized = fs.existsSync(path.join(dataDir, 'mysql'));
   if (!initialized) {
     setStage('embedded-db-init');
@@ -302,6 +305,88 @@ async function startEmbeddedMariaDb() {
   setStage('embedded-db-ready');
 }
 
+const CLEANUP_TAG = 'line-test-20261226';
+const BUSINESS_CLEANUP_TABLES = [
+  'sys_session',
+  'small_process_recent',
+  'kingdee_order_cache',
+  'kingdee_sync_run',
+  'production_schedule',
+  'schedule_log',
+  'production_task',
+  'task_log',
+  'attendance_shift',
+  'attendance_segment',
+  'work_report',
+  'work_report_hourly',
+  'work_report_defect_line',
+  'work_report_edit_log',
+  'work_report_return_log',
+  'defect_report',
+  'first_article_inspection',
+  'material_logistics',
+  'wms_entry_batch',
+  'wms_entry_line',
+  'wms_export_record',
+  'return_order',
+  'rework_task',
+  'exception_record',
+  'operation_log',
+  'master_change_log',
+  'idempotency_record',
+  'export_log',
+];
+
+/**
+ * 产线实测前一次性清理：清空业务/日志/会话与上传附件，保留账号与主数据字典。
+ * 仅当部署环境显式设置 MES_BUSINESS_CLEANUP_TAG=line-test-20261226 且标记文件不存在时执行，
+ * 成功后写入持久化标记 ./data/.business-clean-line-test-20261226.done，后续重启/续部署幂等跳过。
+ */
+async function clearBusinessDataOnce() {
+  if (process.env.MES_BUSINESS_CLEANUP_TAG !== CLEANUP_TAG) {
+    bootstrapState.businessCleanup = 'disabled';
+    return;
+  }
+  const dataRoot = path.dirname(process.env.MYSQL_DATA_DIR || path.join(ROOT, 'data/mysql'));
+  const marker = path.join(dataRoot, `.business-clean-${CLEANUP_TAG}.done`);
+  if (fs.existsSync(marker)) {
+    bootstrapState.businessCleanup = 'already-done';
+    return;
+  }
+  if (!mysqlClientBin) throw new Error('业务清理失败：MariaDB 客户端不存在');
+  let dbName = 'mes_v05';
+  try {
+    dbName = new URL(process.env.DATABASE_URL || '').pathname.replace(/^\//, '') || dbName;
+  } catch {
+    // 使用默认库名
+  }
+  if (!/^[a-zA-Z0-9_]+$/.test(dbName)) throw new Error('业务清理失败：数据库名非法');
+  setStage('business-cleanup');
+  const sql = `SET FOREIGN_KEY_CHECKS=0; ${BUSINESS_CLEANUP_TABLES.map((t) => `TRUNCATE TABLE \`${t}\`;`).join(' ')} SET FOREIGN_KEY_CHECKS=1;`;
+  const r = await runCommand(
+    mysqlClientBin,
+    ['--no-defaults', '--protocol=tcp', '-h', '127.0.0.1', '-P', '3306', '-u', 'root', dbName, '-e', sql],
+    { cwd: ROOT, env: process.env },
+  );
+  if (r.code !== 0) {
+    bootstrapState.businessCleanup = `failed: ${(r.error || `code=${r.code}`).slice(-400)}`;
+    throw new Error(`业务清理失败：${bootstrapState.businessCleanup}`);
+  }
+  try {
+    const storageDir = process.env.STORAGE_DIR || path.join(ROOT, 'data/storage');
+    if (fs.existsSync(storageDir)) {
+      for (const entry of fs.readdirSync(storageDir)) {
+        fs.rmSync(path.join(storageDir, entry), { recursive: true, force: true });
+      }
+    }
+  } catch (err) {
+    record(`业务清理：清理上传目录时跳过（${err?.message ?? err}）`);
+  }
+  fs.writeFileSync(marker, JSON.stringify({ tag: CLEANUP_TAG, clearedAt: new Date().toISOString(), tables: BUSINESS_CLEANUP_TABLES.length }));
+  bootstrapState.businessCleanup = 'done';
+  record(`业务清理完成：已清空 ${BUSINESS_CLEANUP_TABLES.length} 张业务/日志表与上传附件，保留账号与主数据字典`);
+}
+
 async function bootstrapMesApi() {
   if (EXTERNAL_API) {
     setStage('external-api');
@@ -360,6 +445,7 @@ async function bootstrapMesApi() {
     log('数据库迁移未成功：MES API 暂不启动（网关与 hub-adapter 仍可用）');
     return;
   }
+  await clearBusinessDataOnce();
   setStage('seed');
   const seeded = await runCommand(
     process.execPath,
