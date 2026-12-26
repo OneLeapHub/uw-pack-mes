@@ -898,6 +898,10 @@ async function submitTotal(): Promise<void> {
 const logDir = ref('领料');
 const logTaskId = ref('');
 const logProductCode = ref('');
+const logProductInput = ref('');
+const logProductQuery = ref('');
+const logProductOpen = ref(false);
+const logProductActive = ref(0);
 const logFromCode = ref('');
 const logToCode = ref('');
 const logQty = ref('');
@@ -909,11 +913,35 @@ const warehouseName = (code: string): string => {
   if (code === 'WH-WIP') return '车间在制';
   return ov.value?.rules.warehouses.find((w) => w.code === code)?.name ?? code;
 };
+const logProductPool = computed(() => ov.value?.rules.products ?? []);
+function logProductLabel(p: { code: string; name: string }): string {
+  return `${p.code} · ${p.name}`;
+}
+const logProductItems = computed(() => {
+  const pool = logProductPool.value;
+  const keys = logProductQuery.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!keys.length) return pool;
+  return pool.filter((p) => {
+    const hay = `${p.code} ${p.name} ${p.code} · ${p.name}`.toLowerCase();
+    return keys.every((k) => hay.includes(k));
+  });
+});
+function resetLogProductCombo(): void {
+  logProductQuery.value = '';
+  logProductOpen.value = false;
+  logProductActive.value = 0;
+}
+function setLogProductByCode(code: string): void {
+  const p = logProductPool.value.find((x) => x.code === code);
+  logProductCode.value = p?.code ?? '';
+  logProductInput.value = p ? logProductLabel(p) : '';
+  resetLogProductCombo();
+}
 function initLogDir(dir: string): void {
   const wsCode = ov.value?.user.workshopCode ?? '';
   logDir.value = dir;
   logTaskId.value = '';
-  logProductCode.value = ov.value?.rules.products[0]?.code ?? '';
+  setLogProductByCode(ov.value?.rules.products[0]?.code ?? '');
   if (dir === '领料') {
     logFromCode.value = wsCode === 'CHAO_HAN' ? 'WH-WELD' : 'WH-HJ-FG';
     logToCode.value = wsCode === 'CHAO_HAN' ? 'WH-HJ-LINE' : 'WH-BB-LINE';
@@ -933,6 +961,106 @@ function openLogistics(): void {
   initLogDir('领料');
   sheet.value = 'logisticsNew';
 }
+function onLogProductFocus(e: FocusEvent): void {
+  const inp = e.target as HTMLInputElement;
+  const p = logProductPool.value.find((x) => x.code === logProductCode.value);
+  // 已选中产品时，点进输入框自动全选，直接打字即可替换关键字
+  if (p && inp.value === logProductLabel(p)) {
+    window.setTimeout(() => {
+      if (document.activeElement === inp) inp.select();
+    }, 0);
+  }
+}
+function onLogProductInput(e: Event): void {
+  const v = String((e.target as HTMLInputElement).value ?? '');
+  logProductInput.value = v;
+  logError.value = '';
+  const trimmed = v.trim();
+  if (!trimmed) {
+    logProductCode.value = '';
+    logProductQuery.value = '';
+    logProductOpen.value = false;
+    return;
+  }
+  const lower = trimmed.toLowerCase();
+  const exact = logProductPool.value.find(
+    (p) => p.code.toLowerCase() === lower || p.name.toLowerCase() === lower || logProductLabel(p).toLowerCase() === lower,
+  );
+  logProductCode.value = exact?.code ?? '';
+  logProductQuery.value = v;
+  logProductOpen.value = true;
+  const idx = logProductItems.value.findIndex((x) => x.code === logProductCode.value);
+  logProductActive.value = idx >= 0 ? idx : 0;
+}
+function pickLogProduct(code: string): void {
+  const p = logProductPool.value.find((x) => x.code === code);
+  if (!p) return;
+  logProductCode.value = p.code;
+  logProductInput.value = logProductLabel(p);
+  logError.value = '';
+  resetLogProductCombo();
+}
+function clearLogProduct(): void {
+  logProductCode.value = '';
+  logProductInput.value = '';
+  logError.value = '';
+  resetLogProductCombo();
+  window.setTimeout(() => {
+    const inp = document.getElementById('lprodInput') as HTMLInputElement | null;
+    if (inp) inp.focus();
+  }, 0);
+}
+function onLogProductBlur(): void {
+  window.setTimeout(() => {
+    const inp = document.getElementById('lprodInput');
+    if (document.activeElement !== inp) logProductOpen.value = false;
+  }, 180);
+}
+function toggleLogProductCombo(): void {
+  if (logProductOpen.value) {
+    logProductOpen.value = false;
+    return;
+  }
+  const p = logProductPool.value.find((x) => x.code === logProductCode.value);
+  logProductQuery.value = p && logProductInput.value === logProductLabel(p) ? '' : logProductInput.value;
+  logProductOpen.value = true;
+  const idx = logProductItems.value.findIndex((x) => x.code === logProductCode.value);
+  logProductActive.value = idx >= 0 ? idx : 0;
+}
+function onLogProductKey(e: KeyboardEvent): void {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!logProductOpen.value) {
+      const p = logProductPool.value.find((x) => x.code === logProductCode.value);
+      logProductQuery.value = p && logProductInput.value === logProductLabel(p) ? '' : logProductInput.value;
+      logProductOpen.value = true;
+      const idx = logProductItems.value.findIndex((x) => x.code === logProductCode.value);
+      logProductActive.value = idx >= 0 ? idx : 0;
+    }
+    const list = logProductItems.value;
+    if (!list.length) return;
+    let idx = logProductActive.value;
+    if (idx < 0 || idx >= list.length) idx = 0;
+    else idx = (idx + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length;
+    logProductActive.value = idx;
+    const el = document.getElementById(`lprod-opt-${idx}`);
+    if (el && 'scrollIntoView' in el) el.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  if (e.key === 'Enter' && logProductOpen.value) {
+    const item = logProductItems.value[logProductActive.value] || logProductItems.value[0];
+    if (item) {
+      e.preventDefault();
+      pickLogProduct(item.code);
+    }
+    return;
+  }
+  if (e.key === 'Escape' && logProductOpen.value) {
+    e.preventDefault();
+    e.stopPropagation();
+    logProductOpen.value = false;
+  }
+}
 const logTaskOptions = computed<WorkerTask[]>(() => {
   if (logIsComp.value) {
     return allTasks.value.filter((t) => t.workshopCode === ov.value?.user.workshopCode && t.inboundable > 0 && t.status !== 'cancelled');
@@ -945,6 +1073,7 @@ function onLogDirClick(dir: string): void {
 }
 function onLogTaskChange(): void {
   logError.value = '';
+  if (!logTask.value) resetLogProductCombo();
 }
 
 function submitLogistics(): void {
@@ -984,6 +1113,10 @@ function submitLogistics(): void {
       return;
     }
     const t = logTask.value;
+    if (!t && !logProductCode.value) {
+      logError.value = '请选择产品（输入料号或名称关键字搜索）';
+      return;
+    }
     const prodName = t ? t.productName : productName;
     summary = `${logDir.value} · ${prodName} × ${qty} 件 · ${warehouseName(logFromCode.value)} → ${warehouseName(logToCode.value)}`;
     if (t) summary += ` · 关联 ${t.taskNo}（${t.procLabel}）`;
@@ -1740,9 +1873,68 @@ const userName = computed(() => ov.value?.user.name ?? sessionUser.value?.name ?
                 <div v-else-if="logIsComp && logTaskOptions.length === 0" class="w-form-hint warn">暂无可入库任务</div>
                 <div v-if="!logIsComp && !logTask" class="w-field">
                   <span>产品</span>
-                  <select id="lprod" v-model="logProductCode">
-                    <option v-for="p in ov?.rules.products ?? []" :key="p.code" :value="p.code">{{ p.code }} · {{ p.name }}</option>
-                  </select>
+                  <div class="w-combo" id="lprodCombo">
+                    <div class="w-combo-control">
+                      <input
+                        id="lprodInput"
+                        type="text"
+                        autocomplete="off"
+                        spellcheck="false"
+                        :value="logProductInput"
+                        placeholder="输入产品名称或料号关键字"
+                        role="combobox"
+                        :aria-expanded="logProductOpen ? 'true' : 'false'"
+                        aria-autocomplete="list"
+                        aria-controls="lprodList"
+                        :aria-activedescendant="logProductOpen && logProductItems[logProductActive] ? `lprod-opt-${logProductActive}` : undefined"
+                        @input="onLogProductInput"
+                        @focus="onLogProductFocus"
+                        @blur="onLogProductBlur"
+                        @keydown="onLogProductKey"
+                      />
+                      <button
+                        v-if="logProductInput"
+                        type="button"
+                        class="w-combo-clear"
+                        aria-label="清空产品"
+                        tabindex="-1"
+                        @mousedown.prevent
+                        @click="clearLogProduct"
+                      >×</button>
+                      <button
+                        type="button"
+                        class="w-combo-caret"
+                        aria-label="展开产品列表"
+                        tabindex="-1"
+                        @mousedown.prevent
+                        @click="toggleLogProductCombo"
+                      >▾</button>
+                    </div>
+                    <div v-show="logProductOpen" class="w-combo-list" id="lprodList" role="listbox">
+                      <template v-if="logProductItems.length">
+                        <button
+                          v-for="(p, i) in logProductItems"
+                          :id="`lprod-opt-${i}`"
+                          :key="p.code"
+                          type="button"
+                          class="w-combo-item"
+                          :class="{ on: p.code === logProductCode, active: i === logProductActive }"
+                          role="option"
+                          :aria-selected="p.code === logProductCode ? 'true' : 'false'"
+                          :data-code="p.code"
+                          @mousedown.prevent
+                          @click="pickLogProduct(p.code)"
+                        >
+                          <b>{{ p.code }} · {{ p.name }}</b>
+                          <span v-if="p.code === logProductCode" class="w-combo-picked">当前</span>
+                        </button>
+                      </template>
+                      <div v-else class="w-combo-empty">没有匹配的产品<br />换个料号或名称关键字</div>
+                    </div>
+                  </div>
+                </div>
+                <div v-if="!logIsComp && !logTask" class="w-field-hint w-combo-hint">
+                  输入关键字筛选 · 共 {{ logProductPool.length }} 个产品
                 </div>
               </div>
               <div class="w-form-section">

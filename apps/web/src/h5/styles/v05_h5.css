@@ -154,6 +154,23 @@
 .w-field-col textarea{min-height:66px;resize:vertical}
 .w-field-col input:focus,.w-field-col select:focus,.w-field-col textarea:focus{border-color:#39a696;box-shadow:0 0 0 3px rgba(57,166,150,.14);background:#fff}
 .w-field-hint{margin-top:5px;font-size:11.5px;line-height:1.5;color:#74868a}
+/* 员工 H5 物料物流：产品可搜索下拉（不关联任务时按料号/名称筛选） */
+.w-combo{position:relative;min-width:0;width:100%}
+.w-combo-control{position:relative}
+.w-field .w-combo-control input{padding-right:60px;text-overflow:ellipsis}
+.w-combo-caret,.w-combo-clear{position:absolute;top:50%;transform:translateY(-50%);width:28px;height:28px;padding:0;border:0;border-radius:8px;background:transparent;color:#6f8398;font-family:inherit;line-height:1;display:grid;place-items:center;cursor:pointer}
+.w-combo-caret{right:3px;font-size:12px}
+.w-combo-clear{right:30px;font-size:18px;color:#8798ab}
+.w-combo-caret:active,.w-combo-clear:active{background:#eaf2fb}
+.w-combo-list{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:70;max-height:224px;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:4px;border:1px solid #cfdbea;border-radius:12px;background:#fff;box-shadow:0 12px 28px rgba(16,42,72,.17)}
+.w-combo-item{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 10px;border:0;border-radius:8px;background:transparent;color:#152b45;font-family:inherit;font-size:13.5px;line-height:1.45;text-align:left;cursor:pointer}
+.w-combo-item b{font-weight:650;min-width:0;overflow-wrap:anywhere}
+.w-combo-item span{flex:none;font-size:11px;color:#6b7f96;white-space:nowrap}
+.w-combo-item:hover,.w-combo-item.active{background:#eef5ff}
+.w-combo-item.on{background:#e5efff;color:#1d4ed8}
+.w-combo-item.on b{color:#1d4ed8}
+.w-combo-empty{padding:12px 8px;color:#7b8ca1;font-size:12.5px;line-height:1.55;text-align:center}
+.w-combo-hint{margin-left:90px;margin-top:5px}
 .w-form-hint{margin-top:8px;padding:8px 10px;border-radius:11px;font-size:12px;line-height:1.55}
 .w-form-hint.warn{background:#fff8e8;color:#8f540b}
 .w-form-hint.info{background:#f2f7f7;color:#50696d}
