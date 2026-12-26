@@ -1,4 +1,4 @@
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import {
   managerApi,
   type ManagerException,
@@ -44,6 +44,8 @@ const STATUS_ORDER = ['待接收', '进行中', '待总报', '已退回待改', 
 const WITHDRAW_PRESETS = ['排产计划调整', '工单信息变更', '数量/交期需重排', '物料未齐暂缓排产'];
 const FORCE_PRESETS = ['班组长长期未结单，主管兜底结单', '客户取消剩余排产', '工单数量变更', '排产调整合并'];
 const CLOSE_PRESETS = ['已现场处理并复检合格', '已更换备件并确认', '已调整排程/人员', '已通知相关方并恢复'];
+const ORDER_PAGE_SIZE = 15;
+const RISK_OTHER_PAGE_SIZE = 4;
 
 const ov = ref<ManagerOverview | null>(null);
 const loading = ref(true);
@@ -58,6 +60,8 @@ const orderWs = ref('');
 const schedFilter = ref('全部');
 const schedWs = ref('');
 const excFilter = ref('未关闭');
+const orderPage = ref(1);
+const riskOtherPage = ref(1);
 
 const modal = ref<ModalState | null>(null);
 const confirm = ref<ConfirmState | null>(null);
@@ -212,6 +216,8 @@ function setTab(k: TabKey): void {
     searchDraft.value = '';
   }
   activeTab.value = k;
+  orderPage.value = 1;
+  riskOtherPage.value = 1;
   closeModal();
 }
 function gotoSchedules(filter = '全部'): void {
@@ -234,6 +240,7 @@ function gotoOrder(no = ''): void {
   orderWs.value = '';
   query.value = no;
   searchDraft.value = no;
+  orderPage.value = 1;
   closeModal();
 }
 function setTodoKind(k: TodoKind): void {
@@ -243,6 +250,7 @@ function setOrderWs(ws: string): void {
   if (orderWs.value !== ws) {
     query.value = '';
     searchDraft.value = '';
+    orderPage.value = 1;
   }
   orderWs.value = ws;
 }
@@ -269,10 +277,12 @@ function setExcFilter(k: string): void {
 }
 function applySearch(): void {
   query.value = searchDraft.value.trim();
+  orderPage.value = 1;
 }
 function clearQuery(): void {
   query.value = '';
   searchDraft.value = '';
+  orderPage.value = 1;
 }
 const q = computed(() => query.value.trim());
 
@@ -299,6 +309,23 @@ const todoChips = computed(() => [
 ]);
 function riskPillCls(v: string): string {
   return v === '高' ? 'high' : v === '中' || v === '无法预计' ? 'mid' : 'low';
+}
+// 工作台“其余在产工单”分页（重点关注工单固定展示，其余每页 4 条）
+const riskOthers = computed(() => (d.value?.orderRisks ?? []).slice(1));
+const riskOtherPageCount = computed(() => Math.max(1, Math.ceil(riskOthers.value.length / RISK_OTHER_PAGE_SIZE)));
+const riskOtherPageSafe = computed(() => Math.min(riskOtherPage.value, riskOtherPageCount.value));
+const riskOtherRows = computed(() => {
+  const start = (riskOtherPageSafe.value - 1) * RISK_OTHER_PAGE_SIZE;
+  return riskOthers.value.slice(start, start + RISK_OTHER_PAGE_SIZE);
+});
+const riskOtherStart = computed(() =>
+  riskOthers.value.length ? (riskOtherPageSafe.value - 1) * RISK_OTHER_PAGE_SIZE + 1 : 0,
+);
+const riskOtherEnd = computed(() =>
+  Math.min(riskOtherPageSafe.value * RISK_OTHER_PAGE_SIZE, riskOthers.value.length),
+);
+function goRiskOtherPage(delta: number): void {
+  riskOtherPage.value = Math.min(riskOtherPageCount.value, Math.max(1, riskOtherPageSafe.value + delta));
 }
 function activeScheduleOf(wsName: string): ManagerSchedule | null {
   const list = (ov.value?.schedules ?? []).filter(
@@ -357,6 +384,26 @@ const ordersSorted = computed(() =>
     return da - db || a.no.localeCompare(b.no);
   }),
 );
+// 工单池分页：每页 15 条（与管理员金蝶工单页一致），筛选/搜索/切车间后回到第 1 页
+const orderPageCount = computed(() => Math.max(1, Math.ceil(ordersSorted.value.length / ORDER_PAGE_SIZE)));
+const orderPageSafe = computed(() => Math.min(orderPage.value, orderPageCount.value));
+const ordersPaged = computed(() => {
+  const start = (orderPageSafe.value - 1) * ORDER_PAGE_SIZE;
+  return ordersSorted.value.slice(start, start + ORDER_PAGE_SIZE);
+});
+const orderStart = computed(() =>
+  ordersSorted.value.length ? (orderPageSafe.value - 1) * ORDER_PAGE_SIZE + 1 : 0,
+);
+const orderEnd = computed(() => Math.min(orderPageSafe.value * ORDER_PAGE_SIZE, ordersSorted.value.length));
+function goOrderPage(delta: number): void {
+  orderPage.value = Math.min(orderPageCount.value, Math.max(1, orderPageSafe.value + delta));
+}
+watch(riskOtherPageCount, (n) => {
+  if (riskOtherPage.value > n) riskOtherPage.value = n;
+});
+watch(orderPageCount, (n) => {
+  if (orderPage.value > n) orderPage.value = n;
+});
 function orderDueInfo(o: ManagerOrder): { key: string; cls: string; label: string } | null {
   const dd = dueNo(o.due);
   const today = dueNo(shortDate.value);
@@ -1151,6 +1198,13 @@ onUnmounted(() => {
     todoTotal,
     todoChips,
     riskPillCls,
+    riskOthers,
+    riskOtherRows,
+    riskOtherStart,
+    riskOtherEnd,
+    riskOtherPageSafe,
+    riskOtherPageCount,
+    goRiskOtherPage,
     activeScheduleOf,
     wsPendingOf,
     wsActiveCntOf,
@@ -1162,6 +1216,12 @@ onUnmounted(() => {
     orderBase,
     orderMatched,
     ordersSorted,
+    ordersPaged,
+    orderStart,
+    orderEnd,
+    orderPageSafe,
+    orderPageCount,
+    goOrderPage,
     orderDueInfo,
     ordersPlanTotal,
     ordersScheduledTotal,

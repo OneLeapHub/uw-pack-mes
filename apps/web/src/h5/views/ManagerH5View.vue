@@ -58,6 +58,13 @@ const {
   todoTotal,
   todoChips,
   riskPillCls,
+  riskOthers,
+  riskOtherRows,
+  riskOtherStart,
+  riskOtherEnd,
+  riskOtherPageSafe,
+  riskOtherPageCount,
+  goRiskOtherPage,
   stepCls,
   pctOf,
   scheduleReceiverName,
@@ -69,6 +76,12 @@ const {
   orders,
   orderBase,
   ordersSorted,
+  ordersPaged,
+  orderStart,
+  orderEnd,
+  orderPageSafe,
+  orderPageCount,
+  goOrderPage,
   refreshKingdeeOrders,
   schedules,
   schedBase,
@@ -368,11 +381,33 @@ const {
                     <span>交期 {{ d.order.due }} · 剩余 {{ d.orderRemain }} 件</span>
                   </div>
                   <div class="mgr-risk-note">交期风险：<b>{{ d.risk }}</b> · {{ d.riskDetail }}</div>
-                  <div v-if="d.orderRisks.length > 1" class="mgr-risk-others">
-                    <div class="mgr-risk-others-title">其余在产工单</div>
+                  <div v-if="riskOthers.length" class="mgr-risk-others">
+                    <div class="mgr-risk-others-head">
+                      <div class="mgr-risk-others-title">其余在产工单</div>
+                      <div class="mgr-pager-tools">
+                        <span class="mgr-pager-pill">{{ riskOtherStart }}-{{ riskOtherEnd }} / {{ riskOthers.length }} 条</span>
+                        <div v-if="riskOtherPageCount > 1" class="mgr-pager">
+                          <button
+                            type="button"
+                            class="mgr-page-btn"
+                            :disabled="riskOtherPageSafe <= 1"
+                            aria-label="在产工单上一页"
+                            @click="goRiskOtherPage(-1)"
+                          >‹</button>
+                          <span>{{ riskOtherPageSafe }} / {{ riskOtherPageCount }}</span>
+                          <button
+                            type="button"
+                            class="mgr-page-btn"
+                            :disabled="riskOtherPageSafe >= riskOtherPageCount"
+                            aria-label="在产工单下一页"
+                            @click="goRiskOtherPage(1)"
+                          >›</button>
+                        </div>
+                      </div>
+                    </div>
                     <div
-                      v-for="x in d.orderRisks.slice(1)"
-                      :key="x.no"
+                      v-for="(x, i) in riskOtherRows"
+                      :key="`${x.no}-${x.product}-${x.ws}-${i}`"
                       class="mgr-risk-row"
                       :data-order="x.no"
                     >
@@ -483,10 +518,26 @@ const {
                     <button class="btn sm" type="submit">筛选</button>
                     <button v-if="q" class="btn sm" type="button" @click="clearQuery">清除</button>
                   </form>
-                  <span class="mgr-count">
-                    <template v-if="q">当前筛选命中 <b>{{ ordersSorted.length }}</b> / {{ orderBase.length }} 张</template>
-                    <template v-else>共 <b>{{ orderBase.length }}</b> 张</template>
-                  </span>
+                  <div class="mgr-pager-tools">
+                    <span class="mgr-pager-pill">{{ ordersSorted.length }} / {{ orderBase.length }} 条</span>
+                    <div v-if="orderPageCount > 1" class="mgr-pager">
+                      <button
+                        type="button"
+                        class="mgr-page-btn"
+                        :disabled="orderPageSafe <= 1"
+                        aria-label="工单池上一页"
+                        @click="goOrderPage(-1)"
+                      >‹</button>
+                      <span>{{ orderPageSafe }} / {{ orderPageCount }}</span>
+                      <button
+                        type="button"
+                        class="mgr-page-btn"
+                        :disabled="orderPageSafe >= orderPageCount"
+                        aria-label="工单池下一页"
+                        @click="goOrderPage(1)"
+                      >›</button>
+                    </div>
+                  </div>
                 </div>
                 <div v-if="ov.sync.message" class="mgr-sync-msg" :class="{ err: ov.sync.status === 'failed' }" style="margin-top: 8px">
                   {{ ov.sync.message }}
@@ -494,7 +545,7 @@ const {
               </div>
               <div class="mgr-h5-list">
                 <template v-if="ordersSorted.length">
-                  <div v-for="o in ordersSorted" :key="o.key" class="mgr-m-order" :data-order="o.no" :data-order-key="o.key">
+                  <div v-for="o in ordersPaged" :key="o.key" class="mgr-m-order" :data-order="o.no" :data-order-key="o.key">
                     <div class="mgr-m-order-head">
                       <div><b>{{ o.no }}</b><span class="mgr-ws-tag sm">{{ o.ws }}</span></div>
                       <span class="pill" :class="statusCls(o.status === '待排产' && o.scheduledQty > 0 ? '已排产' : o.status)">
@@ -520,6 +571,26 @@ const {
                   <div class="mgr-empty-actions"><button class="btn sm" type="button" @click="clearQuery">清除搜索</button></div>
                 </div>
                 <div v-else class="mgr-empty"><b>当前车间没有工单</b></div>
+              </div>
+              <div v-if="orderPageCount > 1" class="mgr-pager-bar mgr-h5-pager-bar">
+                <span>第 {{ orderPageSafe }} / {{ orderPageCount }} 页 · 第 {{ orderStart }}-{{ orderEnd }} 条 · 共 {{ ordersSorted.length }} 条</span>
+                <div class="mgr-pager">
+                  <button
+                    type="button"
+                    class="mgr-page-btn"
+                    :disabled="orderPageSafe <= 1"
+                    aria-label="工单池上一页（底部）"
+                    @click="goOrderPage(-1)"
+                  >‹</button>
+                  <span>{{ orderPageSafe }} / {{ orderPageCount }}</span>
+                  <button
+                    type="button"
+                    class="mgr-page-btn"
+                    :disabled="orderPageSafe >= orderPageCount"
+                    aria-label="工单池下一页（底部）"
+                    @click="goOrderPage(1)"
+                  >›</button>
+                </div>
               </div>
             </template>
 

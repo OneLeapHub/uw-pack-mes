@@ -74,6 +74,13 @@ const {
   todoTotal,
   todoChips,
   riskPillCls,
+  riskOthers,
+  riskOtherRows,
+  riskOtherStart,
+  riskOtherEnd,
+  riskOtherPageSafe,
+  riskOtherPageCount,
+  goRiskOtherPage,
   activeScheduleOf,
   wsPendingOf,
   wsActiveCntOf,
@@ -85,6 +92,12 @@ const {
   orderBase,
   orderMatched,
   ordersSorted,
+  ordersPaged,
+  orderStart,
+  orderEnd,
+  orderPageSafe,
+  orderPageCount,
+  goOrderPage,
   orderDueInfo,
   ordersPlanTotal,
   ordersScheduledTotal,
@@ -439,11 +452,33 @@ const {
                   <span>交期 {{ d.order.due }} · 剩余 {{ d.orderRemain }} 件</span>
                 </div>
                 <div class="mgr-risk-note">交期风险：<b>{{ d.risk }}</b> · {{ d.riskDetail }}</div>
-                <div v-if="d.orderRisks.length > 1" class="mgr-risk-others">
-                  <div class="mgr-risk-others-title">其余在产工单</div>
+                <div v-if="riskOthers.length" class="mgr-risk-others">
+                  <div class="mgr-risk-others-head">
+                    <div class="mgr-risk-others-title">其余在产工单</div>
+                    <div class="mgr-pager-tools">
+                      <span class="mgr-pager-pill">{{ riskOtherStart }}-{{ riskOtherEnd }} / {{ riskOthers.length }} 条</span>
+                      <div v-if="riskOtherPageCount > 1" class="mgr-pager">
+                        <button
+                          type="button"
+                          class="mgr-page-btn"
+                          :disabled="riskOtherPageSafe <= 1"
+                          aria-label="在产工单上一页"
+                          @click="goRiskOtherPage(-1)"
+                        >‹</button>
+                        <span>{{ riskOtherPageSafe }} / {{ riskOtherPageCount }}</span>
+                        <button
+                          type="button"
+                          class="mgr-page-btn"
+                          :disabled="riskOtherPageSafe >= riskOtherPageCount"
+                          aria-label="在产工单下一页"
+                          @click="goRiskOtherPage(1)"
+                        >›</button>
+                      </div>
+                    </div>
+                  </div>
                   <div
-                    v-for="x in d.orderRisks.slice(1)"
-                    :key="x.no"
+                    v-for="(x, i) in riskOtherRows"
+                    :key="`${x.no}-${x.product}-${x.ws}-${i}`"
                     class="mgr-risk-row"
                     :data-order="x.no"
                   >
@@ -538,10 +573,26 @@ const {
                 <button class="btn sm" type="submit">筛选</button>
                 <button v-if="q" class="btn sm" type="button" @click="clearQuery">清除</button>
               </form>
-              <span class="mgr-count">
-                <template v-if="q">当前筛选命中 <b>{{ ordersSorted.length }}</b> / {{ orderBase.length }} 张</template>
-                <template v-else>共 <b>{{ orderBase.length }}</b> 张</template>
-              </span>
+              <div class="mgr-pager-tools">
+                <span class="mgr-pager-pill">{{ ordersSorted.length }} / {{ orderBase.length }} 条</span>
+                <div v-if="orderPageCount > 1" class="mgr-pager">
+                  <button
+                    type="button"
+                    class="mgr-page-btn"
+                    :disabled="orderPageSafe <= 1"
+                    aria-label="工单池上一页"
+                    @click="goOrderPage(-1)"
+                  >‹</button>
+                  <span>{{ orderPageSafe }} / {{ orderPageCount }}</span>
+                  <button
+                    type="button"
+                    class="mgr-page-btn"
+                    :disabled="orderPageSafe >= orderPageCount"
+                    aria-label="工单池下一页"
+                    @click="goOrderPage(1)"
+                  >›</button>
+                </div>
+              </div>
             </div>
           </div>
           <div v-if="ov.sync.message" class="mgr-sync-msg" :class="{ err: ov.sync.status === 'failed' }">{{ ov.sync.message }}</div>
@@ -554,7 +605,7 @@ const {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="o in ordersSorted" :key="o.key">
+                <tr v-for="o in ordersPaged" :key="o.key">
                   <td class="num"><b>{{ o.no }}</b></td>
                   <td>{{ productName(o.product) }}</td>
                   <td><span class="mgr-ws-tag sm">{{ o.ws }}</span></td>
@@ -589,6 +640,26 @@ const {
                 </tr>
               </tbody>
             </table>
+          </div>
+          <div v-if="orderPageCount > 1" class="mgr-pager-bar">
+            <span>第 {{ orderPageSafe }} / {{ orderPageCount }} 页 · 第 {{ orderStart }}-{{ orderEnd }} 条 · 共 {{ ordersSorted.length }} 条（每页 15 条）</span>
+            <div class="mgr-pager">
+              <button
+                type="button"
+                class="mgr-page-btn"
+                :disabled="orderPageSafe <= 1"
+                aria-label="工单池上一页（底部）"
+                @click="goOrderPage(-1)"
+              >‹</button>
+              <span>{{ orderPageSafe }} / {{ orderPageCount }}</span>
+              <button
+                type="button"
+                class="mgr-page-btn"
+                :disabled="orderPageSafe >= orderPageCount"
+                aria-label="工单池下一页（底部）"
+                @click="goOrderPage(1)"
+              >›</button>
+            </div>
           </div>
           <div v-if="syncLogs.length" class="mgr-sync-logs">
             <h4>最近同步记录</h4>
